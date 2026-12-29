@@ -1,0 +1,247 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { STAGE_READY, type DirectorStageApi, type StageProgress } from '../director/stageApi';
+import { studioStagePath } from '../stages/registry';
+import { declaredStepDuration } from '../stages/win7/director/timing';
+import './mobile.css';
+
+/**
+ * 手机版导演台（剪映式布局层）。
+ * 只做布局与指令行编辑：舞台播放走现有 DirectorStageApi，剧本仍是 JSONL 一行一指令。
+ */
+
+interface StepLine {
+  lineNo: number; // 原始行号（0 起）
+  raw: string;
+  op: string;
+  obj: Record<string, unknown> | null;
+  ms: number;
+  startMs: number;
+  group: string;
+}
+
+const PX_PER_SEC = 28;
+const MIN_BLOCK = 34;
+
+function parseScript(text: string): { steps: StepLine[]; groups: { name: string; firstStep: number }[]; totalMs: number } {
+  const steps: StepLine[] = [];
+  const groups: { name: string; firstStep: number }[] = [];
+  let group = '';
+  let clock = 0;
+  text.split('\n').forEach((raw, lineNo) => {
+    const t = raw.trim();
+    if (t.startsWith('//') || t.startsWith('#')) {
+      const m = t.replace(/^\/\/\s*|^#\s*/, '').replace(/=+/g, '').trim();
+      if (m) { group = m; groups.push({ name: m, firstStep: steps.length }); }
+      return;
+    }
+    if (!t) return;
+    let obj: Record<string, unknown> | null = null;
+    try { obj = JSON.parse(t); } catch { /* 非法行也占一块，标红 */ }
+    const ms = obj ? Math.max(0, declaredStepDuration(obj).ms || 0) : 0;
+    steps.push({ lineNo, raw, op: obj ? String(obj.op ?? '?') : '⚠ 解析错误', obj, ms, startMs: clock, group });
+    clock += ms;
+  });
+  return { steps, groups, totalMs: clock };
+}
+
+function opClass(op: string) {
+  if (op === 'wait') return 'wait';
+  if (op === 'type') return 'type';
+  if (op.startsWith('camera.')) return 'camera';
+  if (op.startsWith('cursor.') || op === 'scroll') return 'cursor';
+  if (op.startsWith('audio.')) return 'audio';
+  if (op === 'subtitle') return 'subtitle';
+  if (op.startsWith('qq.')) return 'qq';
+  return 'scene';
+}
+
+function fmt(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+const NUM_FIELDS = ['ms', 'duration', 'cps', 'eraseCps', 'hesitateMs', 'afterErasePauseMs', 'readMs', 'typingMs', 'fill', 'maxZoom', 'volume'];
+
+export default function MobileDirector() {
+  const [script, setScript] = useState(() => localStorage.getItem('lucid-mobile-script') ?? '');
+  const [selected, setSelected] = useState(-1);
+  const [tab, setTab] = useState<'shots' | 'steps' | 'subtitle' | 'audio' | 'export'>('steps');
+  const [progress, setProgress] = useState<StageProgress | null>(null);
+  const [resolution, setResolution] = useState('1080p');
+  const [notice, setNotice] = useState('');
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const apiRef = useRef<DirectorStageApi | null>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const { steps, groups, totalMs } = useMemo(() => parseScript(script), [script]);
+  const playing = progress?.status === 'playing';
+  const elapsed = progress?.elapsedMs ?? 0;
+
+  useEffect(() => { localStorage.setItem('lucid-mobile-script', script); }, [script]);
+
+  useEffect(() => {
+    const ready = (e: MessageEvent) => {
+      if (e.origin === location.origin && e.source === frameRef.current?.contentWindow && e.data === STAGE_READY) {
+        const api = frameRef.current?.contentWindow?.__SIM_DIRECTOR__;
+        if (api) { apiRef.current = api; api.subscribe(setProgress); }
+      }
+    };
+    window.addEventListener('message', ready);
+    return () => window.removeEventListener('message', ready);
+  }, []);
+
+  // 播放时时间线自动滚动，播放头保持中间
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el || !playing) return;
+    el.scrollLeft = (elapsed / 1000) * PX_PER_SEC;
+  }, [elapsed, playing]);
+
+  const play = async () => {
+    const api = apiRef.current;
+    if (!api) { setNotice('舞台还没加载好，稍等'); return; }
+    if (playing) { api.pause(); return; }
+    if (progress?.status === 'paused') { api.resume(); return; }
+    if (!script.trim()) { setNotice('先导入剧本文件'); return; }
+    setNotice('');
+    const r = await api.run(script);
+    if (r.status === 'failed') setNotice(`第 ${r.line} 行出错：${r.message}`);
+  };
+
+  const stop = () => { apiRef.current?.stop(); setProgress(null); };
+
+  const importFile = async (f: File) => {
+    const text = await f.text();
+    // 支持 JSON 数组版
+    const t = text.trim();
+    if (t.startsWith('[')) {
+      try {
+        const arr = JSON.parse(t) as unknown[];
+        setScript(arr.map(x => JSON.stringify(x)).join('\n'));
+        setNotice(`已导入 ${arr.length} 条指令`);
+        return;
+      } catch { /* fallthrough */ }
+    }
+    setScript(text);
+    setSelected(-1);
+    setNotice('已导入剧本');
+  };
+
+  const exportJsonl = () => {
+    const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '剧本.jsonl';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const updateField = (step: StepLine, field: string, value: number) => {
+    if (!step.obj || Number.isNaN(value)) return;
+    const lines = script.split('\n');
+    lines[step.lineNo] = JSON.stringify({ ...step.obj, [field]: value });
+    setScript(lines.join('\n'));
+  };
+
+  const jumpToStep = (i: number) => {
+    setSelected(i);
+    const el = trackRef.current;
+    if (el && steps[i]) el.scrollLeft = (steps[i].startMs / 1000) * PX_PER_SEC;
+  };
+
+  const sel = selected >= 0 ? steps[selected] : undefined;
+  const selFields = sel?.obj ? NUM_FIELDS.filter(f => typeof sel.obj![f] === 'number' || (sel.op === 'wait' && f === 'ms') || (sel.op === 'type' && f === 'cps')) : [];
+
+  return (
+    <div className="md-root">
+      <header className="md-top">
+        <button className="md-icon" onClick={stop} aria-label="停止">✕</button>
+        <button className="md-chip" onClick={() => fileRef.current?.click()}>导入剧本</button>
+        <input ref={fileRef} type="file" accept=".jsonl,.json,.txt" hidden
+          onChange={e => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ''; }} />
+        <span className="md-spacer" />
+        <select className="md-chip" value={resolution} onChange={e => setResolution(e.target.value)} aria-label="分辨率">
+          <option>720p</option><option>1080p</option><option>1440p</option>
+        </select>
+        <button className="md-export" onClick={() => setTab('export')}>导出</button>
+      </header>
+
+      <section className="md-stage">
+        <div className="md-stage-frame">
+          <iframe ref={frameRef} src={studioStagePath('preview', 'win7')} title="舞台预览" allow="autoplay" />
+        </div>
+      </section>
+
+      <div className="md-transport">
+        <span className="md-time">{fmt(elapsed)} / {fmt(totalMs)}</span>
+        <button className="md-play" onClick={() => void play()} aria-label={playing ? '暂停' : '播放'}>
+          {playing ? '❚❚' : '▶'}
+        </button>
+        <span className="md-time md-time-r">{steps.length} 条指令</span>
+      </div>
+      {notice && <div className="md-notice" role="status">{notice}</div>}
+
+      <section className="md-timeline" ref={trackRef}>
+        <div className="md-playhead" />
+        <div className="md-track" style={{ width: Math.max(320, (totalMs / 1000) * PX_PER_SEC + 80) }}>
+          {steps.length === 0 && <div className="md-empty">导入 JSONL 剧本后，这里一行一条指令排成时间线</div>}
+          {steps.map((s, i) => (
+            <button key={s.lineNo} className={`md-block md-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 ? ' now' : ''}`}
+              style={{ left: (s.startMs / 1000) * PX_PER_SEC + 40, width: Math.max(MIN_BLOCK, (s.ms / 1000) * PX_PER_SEC - 3) }}
+              onClick={() => jumpToStep(i)} title={`${s.op} ${(s.ms / 1000).toFixed(1)}s`}>
+              <span>{s.op}</span>
+              {s.ms > 0 && <small>{(s.ms / 1000).toFixed(1)}s</small>}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="md-panel">
+        {tab === 'shots' && (
+          <div className="md-list">
+            {groups.length === 0 && <p>剧本里用 // ===== 1-01 标题 ===== 注释划分分镜</p>}
+            {groups.map((g, i) => (
+              <button key={i} className="md-row" onClick={() => jumpToStep(g.firstStep)}>{g.name}</button>
+            ))}
+          </div>
+        )}
+        {tab === 'steps' && (
+          sel ? (
+            <div className="md-params">
+              <div className="md-params-head">
+                <strong>{sel.op}</strong>
+                <span>第 {sel.lineNo + 1} 行{sel.group ? ` · ${sel.group}` : ''}</span>
+              </div>
+              {selFields.length === 0 && <p className="md-dim">这条指令没有可调数字，文本类参数在电脑版改</p>}
+              {selFields.map(f => (
+                <label key={f} className="md-field">
+                  <span>{f}</span>
+                  <input type="number" inputMode="decimal" defaultValue={Number(sel.obj![f] ?? (f === 'cps' ? 5.8 : 0))}
+                    key={`${sel.lineNo}-${f}-${String(sel.obj![f])}`}
+                    onBlur={e => updateField(sel, f, Number(e.target.value))}
+                    onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+                </label>
+              ))}
+              {typeof sel.obj?.text === 'string' && <p className="md-text">{String(sel.obj.text)}</p>}
+            </div>
+          ) : <p className="md-dim md-pad">点时间线上的指令块，在这里改停顿、打字速度等数字</p>
+        )}
+        {tab === 'subtitle' && <p className="md-dim md-pad">字幕指令（subtitle）在时间线里是紫色块，点它改 duration。批量字幕编辑后加。</p>}
+        {tab === 'audio' && <p className="md-dim md-pad">音效指令（audio.*）在时间线里是绿色块。音效库后加。</p>}
+        {tab === 'export' && (
+          <div className="md-list">
+            <button className="md-row" onClick={exportJsonl}>导出剧本 JSONL</button>
+            <p className="md-dim">导出 MP4（{resolution} 逐帧渲染）在电脑版导演台做，手机算力不够。手机改完剧本导出 JSONL，电脑导入接着排。</p>
+          </div>
+        )}
+      </section>
+
+      <nav className="md-tabs">
+        {([['shots', '分镜'], ['steps', '指令'], ['subtitle', '字幕'], ['audio', '音效'], ['export', '导出']] as const).map(([k, label]) => (
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </nav>
+    </div>
+  );
+}
