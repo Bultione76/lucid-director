@@ -20,6 +20,8 @@ interface StepLine {
 }
 
 const PX_PER_SEC = 28;
+const STAGE_W = 1280;
+const STAGE_H = 720;
 const MIN_BLOCK = 34;
 
 function parseScript(text: string): { steps: StepLine[]; groups: { name: string; firstStep: number }[]; totalMs: number } {
@@ -73,6 +75,8 @@ export default function MobileDirector() {
   const apiRef = useRef<DirectorStageApi | null>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const stageBoxRef = useRef<HTMLDivElement>(null);
+  const [stageScale, setStageScale] = useState(0.3);
 
   const { steps, groups, totalMs } = useMemo(() => parseScript(script), [script]);
   const playing = progress?.status === 'playing';
@@ -89,6 +93,18 @@ export default function MobileDirector() {
     };
     window.addEventListener('message', ready);
     return () => window.removeEventListener('message', ready);
+  }, []);
+
+  // 舞台固定 1280x720 电脑分辨率，等比缩放适配预览区（letterbox，不按手机宽度重排）
+  useEffect(() => {
+    const el = stageBoxRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      if (w > 0) setStageScale(w / STAGE_W);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   // 播放时时间线自动滚动，播放头保持中间
@@ -168,8 +184,10 @@ export default function MobileDirector() {
       </header>
 
       <section className="md-stage">
-        <div className="md-stage-frame">
-          <iframe ref={frameRef} src={studioStagePath('preview', 'win7')} title="舞台预览" allow="autoplay" />
+        <div className="md-stage-frame" ref={stageBoxRef} style={{ height: STAGE_H * stageScale }}>
+          <iframe ref={frameRef} src={studioStagePath('preview', 'win7')} title="舞台预览" allow="autoplay"
+            width={STAGE_W} height={STAGE_H}
+            style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${stageScale})`, transformOrigin: 'top left' }} />
         </div>
       </section>
 
