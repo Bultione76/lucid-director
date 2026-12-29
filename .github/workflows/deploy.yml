@@ -1,0 +1,62 @@
+name: Build and deploy Lucid Director
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone upstream Lucid (pinned)
+        run: |
+          git clone https://github.com/tulai-design/lucid-screenlife-ai-director.git lucid
+          cd lucid && git checkout 0a02dfe88658fef7bdbbd152f32e0250b89a3a91
+      - name: Apply mobile UI patch
+        run: cp -r patch/src/* lucid/src/
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: lucid/pnpm-lock.yaml
+      - name: Install and build
+        working-directory: lucid
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec vite build --base=/lucid-director/
+      - name: Trim unused stages and assets
+        working-directory: lucid
+        run: |
+          rm -rf dist/iphone dist/macos dist/galgame dist/stories dist/brand dist/posters dist/support
+          find dist/fonts -type f -size +2M -delete || true
+          cp dist/index.html dist/404.html
+          du -sh dist
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: lucid/dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
