@@ -8,6 +8,10 @@ import { REPLAY_PATH } from './portfolio/publication';
 import { BUNDLED_STORY_STAGE, isStoryPlayback, resolveStage } from './stages/registry';
 import { runtimes } from './stages/runtime';
 import { initUmamiAnalytics } from './utils/umami';
+import { installAssetBaseRewrite } from './assetBase';
+
+// Pages 子路径下补素材路径前缀，必须在挂载（舞台渲染）之前
+installAssetBaseRewrite();
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 const rawPath = window.location.pathname.replace(/\/+$/, '');
