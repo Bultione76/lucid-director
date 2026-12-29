@@ -1,0 +1,195 @@
+/* Claude 窗 + 倒计时插件。字体走 Google Fonts CDN 动态子集（不打包大字体），
+   离线时回退系统衬线/无衬线。 */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Noto+Sans+SC:wght@400;500&family=Noto+Serif+SC:wght@400;600&display=swap');
+
+.claude-win {
+  position: absolute;
+  right: 3.5%;
+  top: 5%;
+  width: 560px;
+  max-width: 62%;
+  height: 82%;
+  background: rgba(250, 249, 247, 0.92);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(0, 20, 50, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: 'Inter', 'Noto Sans SC', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  animation: claude-pop 0.55s cubic-bezier(0.2, 1.4, 0.3, 1);
+}
+@keyframes claude-pop {
+  from { transform: translateY(18px) scale(0.96); opacity: 0; }
+}
+.claude-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 18px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+.claude-head b {
+  font-family: 'Source Serif 4', 'Noto Serif SC', Georgia, serif;
+  font-size: 17px;
+  font-weight: 600;
+  color: #1f1e1d;
+  letter-spacing: 0.01em;
+}
+.claude-logo { width: 22px; height: 22px; flex: none; animation: claude-spin 9s linear infinite; }
+.claude-logo-thinking { width: 16px; height: 16px; animation: claude-spin 2.2s linear infinite, claude-breathe 1.6s ease-in-out infinite; }
+@keyframes claude-spin { to { transform: rotate(360deg); } }
+@keyframes claude-breathe { 50% { scale: 1.28; } }
+.claude-body {
+  flex: 1;
+  padding: 16px 20px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.claude-body::-webkit-scrollbar { display: none; }
+.claude-me {
+  align-self: flex-end;
+  background: #f0eee9;
+  color: #1f1e1d;
+  font-size: 15px;
+  line-height: 1.65;
+  padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px;
+  max-width: 82%;
+  white-space: pre-wrap;
+  word-break: break-word;
+  animation: claude-up 0.45s cubic-bezier(0.2, 1.25, 0.3, 1);
+}
+.claude-reply {
+  align-self: flex-start;
+  color: #26241f;
+  font-family: 'Source Serif 4', 'Noto Serif SC', Georgia, 'Songti SC', serif;
+  font-size: 16px;
+  line-height: 1.8;
+  max-width: 94%;
+  white-space: pre-wrap;
+  word-break: break-word;
+  animation: claude-up 0.45s cubic-bezier(0.2, 1.25, 0.3, 1);
+}
+@keyframes claude-up {
+  from { transform: translateY(10px); opacity: 0; }
+}
+.claude-cursor {
+  display: inline-block;
+  width: 8px;
+  height: 16px;
+  background: #d97757;
+  vertical-align: -2px;
+  margin-left: 3px;
+  border-radius: 2px;
+  animation: claude-blink 0.8s steps(1) infinite;
+}
+@keyframes claude-blink { 50% { opacity: 0; } }
+.claude-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #b06a3b;
+  font-size: 13px;
+  animation: claude-up 0.4s cubic-bezier(0.2, 1.25, 0.3, 1);
+}
+.claude-dots::after { content: ''; animation: claude-dots 1.4s steps(4) infinite; }
+@keyframes claude-dots {
+  0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; }
+}
+.claude-input {
+  margin: 10px 14px 14px;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 16px;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+  min-height: 50px;
+}
+.claude-input .claude-placeholder { flex: 1; color: #a8a49c; font-size: 14px; }
+.claude-input .claude-draft { flex: 1; color: #1f1e1d; font-size: 15px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.claude-caret {
+  display: inline-block;
+  width: 2px;
+  height: 16px;
+  background: #d97757;
+  vertical-align: -3px;
+  margin-left: 1px;
+  animation: claude-blink 0.9s steps(1) infinite;
+}
+.claude-send {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 9px;
+  background: #e8e4dc;
+  color: #a8a49c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  transition: background 0.25s ease, color 0.25s ease, transform 0.25s cubic-bezier(0.2, 1.4, 0.3, 1);
+}
+.claude-send.ready { background: #d97757; color: #fff; transform: scale(1.06); }
+
+.claude-notify {
+  position: absolute;
+  right: 18px;
+  bottom: 52px;
+  width: 300px;
+  background: rgba(38, 36, 33, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-radius: 14px;
+  padding: 13px 15px;
+  color: #f5f3ef;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  font-family: 'Inter', 'Noto Sans SC', -apple-system, 'PingFang SC', sans-serif;
+  z-index: 9000;
+  animation: claude-slide 0.65s cubic-bezier(0.2, 1.3, 0.3, 1);
+}
+.claude-notify .claude-logo { width: 22px; height: 22px; }
+.claude-notify b { font-size: 14px; display: block; font-weight: 600; }
+.claude-notify small { font-size: 13px; color: #c9c4bb; }
+@keyframes claude-slide {
+  from { transform: translateX(120%); opacity: 0; }
+}
+
+.os-countdown {
+  position: absolute;
+  right: 16px;
+  top: 14px;
+  z-index: 8500;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  padding: 8px 13px;
+  border-radius: 12px;
+  background: rgba(20, 24, 32, 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  font-family: 'Inter', 'Noto Sans SC', -apple-system, 'PingFang SC', sans-serif;
+  animation: claude-up 0.5s cubic-bezier(0.2, 1.25, 0.3, 1);
+  pointer-events: none;
+}
+.os-countdown-label { font-size: 11px; color: rgba(255, 255, 255, 0.75); letter-spacing: 0.08em; }
+.os-countdown-time {
+  font-size: 22px;
+  font-weight: 600;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+}

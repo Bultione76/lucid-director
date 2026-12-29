@@ -54,6 +54,8 @@ function opClass(op: string) {
   if (op.startsWith('audio.')) return 'audio';
   if (op === 'subtitle') return 'subtitle';
   if (op.startsWith('qq.')) return 'qq';
+  if (op.startsWith('claude.')) return 'claude';
+  if (op === 'os.countdown') return 'countdown';
   return 'scene';
 }
 
@@ -62,7 +64,7 @@ function fmt(ms: number) {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
-const NUM_FIELDS = ['ms', 'duration', 'cps', 'eraseCps', 'hesitateMs', 'afterErasePauseMs', 'readMs', 'typingMs', 'fill', 'maxZoom', 'volume'];
+const NUM_FIELDS = ['ms', 'duration', 'cps', 'holdMs', 'seconds', 'eraseCps', 'hesitateMs', 'afterErasePauseMs', 'readMs', 'typingMs', 'fill', 'maxZoom', 'volume'];
 
 export default function MobileDirector() {
   const [script, setScript] = useState(() => localStorage.getItem('lucid-mobile-script') ?? '');
@@ -167,7 +169,7 @@ export default function MobileDirector() {
   };
 
   const sel = selected >= 0 ? steps[selected] : undefined;
-  const selFields = sel?.obj ? NUM_FIELDS.filter(f => typeof sel.obj![f] === 'number' || (sel.op === 'wait' && f === 'ms') || (sel.op === 'type' && f === 'cps')) : [];
+  const selFields = sel?.obj ? NUM_FIELDS.filter(f => typeof sel.obj![f] === 'number' || (sel.op === 'wait' && f === 'ms') || ((sel.op === 'type' || sel.op === 'claude.user' || sel.op === 'claude.reply') && f === 'cps')) : [];
 
   return (
     <div className="md-root">
