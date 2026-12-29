@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { STAGE_READY, type DirectorStageApi, type StageProgress } from '../director/stageApi';
 import { studioStagePath } from '../stages/registry';
 import { declaredStepDuration } from '../stages/win7/director/timing';
-import { parseDirectorScript, serializeJsonl } from '../stages/win7/director/parser';
+import { parseDirectorScript, normalizeToJsonl } from '../stages/win7/director/parser';
 import './mobile.css';
 
 /**
@@ -136,17 +136,8 @@ export default function MobileDirector() {
 
   const importFile = async (f: File) => {
     const text = await f.text();
-    // 支持 JSON 数组版
-    const t = text.trim();
-    if (t.startsWith('[')) {
-      try {
-        const arr = JSON.parse(t) as unknown[];
-        setScript(arr.map(x => JSON.stringify(x)).join('\n'));
-        setNotice(`已导入 ${arr.length} 条指令`);
-        return;
-      } catch { /* fallthrough */ }
-    }
-    setScript(text);
+    const normalized = normalizeToJsonl(text);
+    setScript(normalized ?? text);
     setSelected(-1);
     setNotice('已导入剧本');
   };
@@ -156,7 +147,8 @@ export default function MobileDirector() {
     if (!t) { setNotice('先粘贴或写剧本'); return; }
     const r = parseDirectorScript(draft);
     if (r.errors.length) { setNotice(`还有 ${r.errors.length} 处错误，先改红字`); return; }
-    const text = t.startsWith('[') ? serializeJsonl(r.steps.map(x => x.step)) : draft.replace(/\r\n/g, '\n');
+    const text = normalizeToJsonl(draft) ?? draft.replace(/\r\n/g, '\n');
+    setDraft(text);
     setScript(text); setSelected(-1); setWriterOpen(false);
     setNotice(`已载入 ${r.steps.length} 条指令`);
     if (andPlay) {

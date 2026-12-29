@@ -30,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { productionStageFor } from '../stages/production.ts';
+import { normalizeToJsonl } from '../stages/win7/director/parser.ts';
 import { sceneMarkers } from '../director/scriptScenes';
 import type { StageCheckReport } from '../director/stageCheckProtocol';
 import {
@@ -832,10 +833,7 @@ export default function StudioPage() {
     try {
       const text = (await file.text()).replace(/\r\n/g, '\n');
       if (request !== importId.current) return;
-      const result = parseDirectorScript(text);
-      const script = text.trimStart().startsWith('[') && result.errors.length === 0
-        ? serializeJsonl(result.steps.map(({ step }) => step))
-        : text;
+      const script = normalizeToJsonl(text) ?? text;
       projects.editScript(project.id, episode.id, script, true);
       setSelectedLine(1);
       changeView('script');
@@ -849,9 +847,8 @@ export default function StudioPage() {
     if (!episode || loadingProject) return;
     const result = parseDirectorScript(pasteDraft);
     if (!pasteDraft.trim() || result.errors.length) return;
-    const script = pasteDraft.trimStart().startsWith('[')
-      ? serializeJsonl(result.steps.map(({ step }) => step))
-      : pasteDraft.replace(/\r\n/g, '\n');
+    const script = normalizeToJsonl(pasteDraft) ?? pasteDraft.replace(/\r\n/g, '\n');
+    setPasteDraft(script);
     projects.editScript(project.id, episode.id, script, true);
     setSelectedLine(1);
     setPasteOpen(false);

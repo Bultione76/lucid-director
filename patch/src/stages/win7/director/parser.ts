@@ -175,59 +175,144 @@ function stepError(input: unknown): string | null {
   return null;
 }
 
+type ScriptError = { line: number; message: string };
+
+function validateItems(items: Array<{ line: number; value: unknown }>): ParseResult {
+  const steps: ParsedDirectorStep[] = [];
+  const errors: ScriptError[] = [];
+  for (const { line, value } of items) {
+    const error = stepError(value);
+    if (error) errors.push({ line, message: error });
+    else steps.push({ line, raw: JSON.stringify(value), step: value as DirectorStep });
+  }
+  return { steps, errors };
+}
+
+/**
+ * 括号平衡扫描：切分顶层 {...} 对象序列。
+ * 接受展开多行对象、无数组括号的对象序列、带逗号/数组括号包裹的对象。
+ * 字符串内的括号、转义、// 与 # 注释行都不参与计数。
+ * 扫描中出现无法解释的残余字符或括号不平衡时返回 null（回退逐行报错）。
+ */
+function scanTopLevelObjects(input: string): Array<{ line: number; text: string }> | null {
+  const chunks: Array<{ line: number; text: string }> = [];
+  let i = 0;
+  let line = 1;
+  const n = input.length;
+  const advance = () => { if (input[i] === '\n') line++; i++; };
+  while (i < n) {
+    const ch = input[i];
+    // 跳过空白、对象间逗号、数组括号
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === ',' || ch === '[' || ch === ']') { advance(); continue; }
+    // 注释行（仅在对象外）
+    if ((ch === '/' && input[i + 1] === '/') || ch === '#') {
+      while (i < n && input[i] !== '\n') i++;
+      continue;
+    }
+    if (ch !== '{') return null;
+    const startLine = line;
+    const start = i;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let closed = false;
+    while (i < n) {
+      const c = input[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (c === '\\') escaped = true;
+        else if (c === '"') inString = false;
+      } else if (c === '"') inString = true;
+      else if (c === '{' || c === '[') depth++;
+      else if (c === '}' || c === ']') {
+        depth--;
+        if (depth === 0) { advance(); closed = true; break; }
+        if (depth < 0) return null;
+      }
+      advance();
+    }
+    if (!closed) return null;
+    chunks.push({ line: startLine, text: input.slice(start, i) });
+  }
+  return chunks.length ? chunks : null;
+}
+
 export function parseDirectorScript(input: string): ParseResult {
   const trimmed = input.trim();
   if (!trimmed) return { steps: [], errors: [] };
 
-  // Allow JSON array format as well as JSONL!
+  // 1) 整体 JSON（数组格式）
   if (trimmed.startsWith('[')) {
     try {
       const arr = JSON.parse(trimmed);
-      if (!Array.isArray(arr)) {
-        return { steps: [], errors: [{ line: 1, message: 'JSON 根节点必须是数组或逐行 JSONL' }] };
+      if (Array.isArray(arr)) {
+        return validateItems(arr.map((value, idx) => ({ line: idx + 1, value })));
       }
-      const steps: ParsedDirectorStep[] = [];
-      const errors: Array<{ line: number; message: string }> = [];
-      arr.forEach((item, idx) => {
-        const error = stepError(item);
-        if (error) {
-          errors.push({ line: idx + 1, message: error });
-          return;
-        }
-        steps.push({ line: idx + 1, raw: JSON.stringify(item), step: item as DirectorStep });
-      });
-      return { steps, errors };
-    } catch (err) {
-      return {
-        steps: [],
-        errors: [{ line: 1, message: `JSON 解析失败: ${(err as Error).message}` }],
-      };
-    }
+    } catch { /* 落到括号扫描兜底 */ }
   }
 
-  // Standard JSONL line-by-line (supports blank lines and // or # comments)
+  // 2) 标准 JSONL 逐行（空白行与 //、# 注释行容忍）
   const lines = input.split(/\r?\n/);
   const steps: ParsedDirectorStep[] = [];
-  const errors: Array<{ line: number; message: string }> = [];
-
+  const errors: ScriptError[] = [];
+  let sawContent = false;
   lines.forEach((rawLine, index) => {
-    const lineNum = index + 1;
     const text = rawLine.trim();
     if (!text || text.startsWith('//') || text.startsWith('#')) return;
+    sawContent = true;
     try {
       const obj = JSON.parse(text);
       const error = stepError(obj);
-      if (error) {
-        errors.push({ line: lineNum, message: error });
-        return;
-      }
-      steps.push({ line: lineNum, raw: text, step: obj as DirectorStep });
+      if (error) errors.push({ line: index + 1, message: error });
+      else steps.push({ line: index + 1, raw: text, step: obj as DirectorStep });
     } catch (err) {
-      errors.push({ line: lineNum, message: `JSON 语法错误: ${(err as Error).message}` });
+      errors.push({ line: index + 1, message: `JSON 语法错误: ${(err as Error).message}` });
     }
   });
+  // 逐行全部成功（或只有字段级错误、无语法错误）即按 JSONL 处理
+  const hasSyntaxError = errors.some(e => e.message.startsWith('JSON 语法错误'));
+  if (sawContent && !hasSyntaxError) return { steps, errors };
 
+  // 3) 展开多行对象序列：括号平衡切分后逐个 parse
+  const chunks = scanTopLevelObjects(input);
+  if (chunks) {
+    const items: Array<{ line: number; value: unknown }> = [];
+    const scanErrors: ScriptError[] = [];
+    for (const chunk of chunks) {
+      try { items.push({ line: chunk.line, value: JSON.parse(chunk.text) }); }
+      catch (err) { scanErrors.push({ line: chunk.line, message: `JSON 语法错误: ${(err as Error).message}` }); }
+    }
+    if (!scanErrors.length) return validateItems(items);
+    // 对象切出来了但内部有语法错误：报对象级错误，比逐行 244 处有用
+    const ok = validateItems(items);
+    return { steps: ok.steps, errors: [...scanErrors, ...ok.errors].sort((a, b) => a.line - b.line) };
+  }
+
+  // 4) 都不行：回退逐行报错
   return { steps, errors };
+}
+
+/**
+ * 把任意可接受格式（JSON 数组 / 展开对象序列 / JSONL）规范化为一行一条的 JSONL。
+ * 注释行按原相对位置保留。解析有错误时返回 null。
+ */
+export function normalizeToJsonl(input: string): string | null {
+  const result = parseDirectorScript(input);
+  if (result.errors.length) return null;
+  if (!result.steps.length) return '';
+  const comments: Array<{ line: number; text: string }> = [];
+  input.split(/\r?\n/).forEach((rawLine, index) => {
+    const text = rawLine.trim();
+    if (text.startsWith('//') || text.startsWith('#')) comments.push({ line: index + 1, text });
+  });
+  const out: string[] = [];
+  let ci = 0;
+  for (const step of result.steps) {
+    while (ci < comments.length && comments[ci].line < step.line) out.push(comments[ci++].text);
+    out.push(JSON.stringify(step.step));
+  }
+  while (ci < comments.length) out.push(comments[ci++].text);
+  return out.join('\n');
 }
 
 export function serializeJsonl(steps: readonly unknown[]): string {
