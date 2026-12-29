@@ -38,3 +38,14 @@
 .md-tabs{display:flex;border-top:1px solid #26262e;background:#101016;padding-bottom:env(safe-area-inset-bottom)}
 .md-tabs button{flex:1;background:none;border:0;color:#9a9aa6;font-size:13px;padding:12px 0 10px}
 .md-tabs button.on{color:#fff;font-weight:600}
+.md-write{background:#d97757;color:#fff;border:0;border-radius:10px;padding:8px 14px;font-size:14px;font-weight:700}
+.md-writer{position:fixed;inset:0;z-index:50;background:#0b0b0f;display:flex;flex-direction:column}
+.md-writer-top{display:flex;align-items:center;gap:10px;padding:10px 12px}
+.md-writer-top strong{font-size:16px}
+.md-writer-top span{margin-left:auto;font-size:13px}
+.md-good{color:#7dd87d}.md-bad{color:#ff8a8a}
+.md-writer-area{flex:1;margin:0 12px;background:#141419;color:#f2f2f5;border:1px solid #2c2c36;border-radius:12px;padding:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;line-height:1.6;resize:none;outline:none;white-space:pre;overflow:auto}
+.md-writer-errors{max-height:26vh;overflow-y:auto;margin:10px 12px 0;background:#2a1414;border-radius:10px;padding:10px 12px;font-size:13px;color:#ffb3b3;line-height:1.7}
+.md-writer-errors code{color:#ff8a8a;margin-right:8px;font-family:inherit}
+.md-writer-foot{display:flex;gap:10px;padding:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+.md-writer-foot button{flex:1;padding:13px 0;font-size:15px}

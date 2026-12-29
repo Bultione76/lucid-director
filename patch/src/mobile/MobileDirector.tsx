@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { STAGE_READY, type DirectorStageApi, type StageProgress } from '../director/stageApi';
 import { studioStagePath } from '../stages/registry';
 import { declaredStepDuration } from '../stages/win7/director/timing';
+import { parseDirectorScript, serializeJsonl } from '../stages/win7/director/parser';
 import './mobile.css';
 
 /**
@@ -73,6 +74,10 @@ export default function MobileDirector() {
   const [progress, setProgress] = useState<StageProgress | null>(null);
   const [resolution, setResolution] = useState('1080p');
   const [notice, setNotice] = useState('');
+  const [writerOpen, setWriterOpen] = useState(false);
+  const [draft, setDraft] = useState(() => localStorage.getItem('lucid-mobile-draft') ?? '');
+  const draftCheck = useMemo(() => parseDirectorScript(draft), [draft]);
+  useEffect(() => { localStorage.setItem('lucid-mobile-draft', draft); }, [draft]);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const apiRef = useRef<DirectorStageApi | null>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -121,7 +126,7 @@ export default function MobileDirector() {
     if (!api) { setNotice('舞台还没加载好，稍等'); return; }
     if (playing) { api.pause(); return; }
     if (progress?.status === 'paused') { api.resume(); return; }
-    if (!script.trim()) { setNotice('先导入剧本文件'); return; }
+    if (!script.trim()) { setNotice('先点「写剧本」粘贴剧本'); return; }
     setNotice('');
     const r = await api.run(script);
     if (r.status === 'failed') setNotice(`第 ${r.line} 行出错：${r.message}`);
@@ -144,6 +149,22 @@ export default function MobileDirector() {
     setScript(text);
     setSelected(-1);
     setNotice('已导入剧本');
+  };
+
+  const applyDraft = async (andPlay: boolean) => {
+    const t = draft.trim();
+    if (!t) { setNotice('先粘贴或写剧本'); return; }
+    const r = parseDirectorScript(draft);
+    if (r.errors.length) { setNotice(`还有 ${r.errors.length} 处错误，先改红字`); return; }
+    const text = t.startsWith('[') ? serializeJsonl(r.steps.map(x => x.step)) : draft.replace(/\r\n/g, '\n');
+    setScript(text); setSelected(-1); setWriterOpen(false);
+    setNotice(`已载入 ${r.steps.length} 条指令`);
+    if (andPlay) {
+      const api = apiRef.current;
+      if (!api) { setNotice('舞台还没加载好，稍等再点播放'); return; }
+      const res = await api.run(text);
+      if (res.status === 'failed') setNotice(`第 ${res.line} 行出错：${res.message}`);
+    }
   };
 
   const exportJsonl = () => {
@@ -175,7 +196,8 @@ export default function MobileDirector() {
     <div className="md-root">
       <header className="md-top">
         <button className="md-icon" onClick={stop} aria-label="停止">✕</button>
-        <button className="md-chip" onClick={() => fileRef.current?.click()}>导入剧本</button>
+        <button className="md-write" onClick={() => { setDraft(d => d.trim() ? d : script); setWriterOpen(true); }}>写剧本</button>
+        <button className="md-chip" onClick={() => fileRef.current?.click()}>导入</button>
         <input ref={fileRef} type="file" accept=".jsonl,.json,.txt" hidden
           onChange={e => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ''; }} />
         <span className="md-spacer" />
@@ -205,7 +227,7 @@ export default function MobileDirector() {
       <section className="md-timeline" ref={trackRef}>
         <div className="md-playhead" />
         <div className="md-track" style={{ width: Math.max(320, (totalMs / 1000) * PX_PER_SEC + 80) }}>
-          {steps.length === 0 && <div className="md-empty">导入 JSONL 剧本后，这里一行一条指令排成时间线</div>}
+          {steps.length === 0 && <div className="md-empty">点上方「写剧本」粘贴剧本，这里一行一条指令排成时间线</div>}
           {steps.map((s, i) => (
             <button key={s.lineNo} className={`md-block md-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 ? ' now' : ''}`}
               style={{ left: (s.startMs / 1000) * PX_PER_SEC + 40, width: Math.max(MIN_BLOCK, (s.ms / 1000) * PX_PER_SEC - 3) }}
@@ -262,6 +284,33 @@ export default function MobileDirector() {
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>
         ))}
       </nav>
+
+      {writerOpen && (
+        <div className="md-writer" role="dialog" aria-label="写剧本">
+          <header className="md-writer-top">
+            <button className="md-icon" onClick={() => setWriterOpen(false)} aria-label="关闭">✕</button>
+            <strong>写剧本</strong>
+            <span className={draftCheck.errors.length ? 'md-bad' : 'md-good'}>
+              {draft.trim() ? (draftCheck.errors.length ? `${draftCheck.errors.length} 处错误` : `校验通过 · ${draftCheck.steps.length} 条`) : '粘贴 JSONL，一行一条'}
+            </span>
+          </header>
+          <textarea className="md-writer-area" value={draft} autoFocus spellCheck={false}
+            autoCapitalize="off" autoComplete="off" autoCorrect="off" wrap="off"
+            placeholder={'把剧本粘贴到这里，一行一条指令\n// 注释行可以保留\n{"op":"wait","ms":1000}'}
+            onChange={e => setDraft(e.target.value)} />
+          {draftCheck.errors.length > 0 && (
+            <div className="md-writer-errors">
+              {draftCheck.errors.slice(0, 20).map((e, i) => <div key={i}><code>第{e.line}行</code>{e.message}</div>)}
+              {draftCheck.errors.length > 20 && <div>…还有 {draftCheck.errors.length - 20} 处</div>}
+            </div>
+          )}
+          <footer className="md-writer-foot">
+            <button className="md-chip" onClick={() => setDraft('')}>清空</button>
+            <button className="md-chip" onClick={() => void applyDraft(false)}>载入</button>
+            <button className="md-export" onClick={() => void applyDraft(true)}>载入并播放</button>
+          </footer>
+        </div>
+      )}
     </div>
   );
 }
