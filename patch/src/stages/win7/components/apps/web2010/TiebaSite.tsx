@@ -767,3 +767,216 @@ export const TiebaSite: React.FC<Web2010SiteProps> = ({ onNavigate, initialQuery
     </div>
   );
 };
+
+/* 剧本 ie.page 自定义贴吧帖子详情（theme=forum + 百度贴吧）：
+   与 TiebaSite 详情页同一套 2011 版式，保留 ie.block 锚点供镜头/滚动定位 */
+export interface TiebaPageBlock {
+  id?: string;
+  kind?: string;
+  title?: string;
+  author?: string;
+  time?: string;
+  text?: string;
+  imageUrl?: string;
+  linkLabel?: string;
+  linkPageId?: string;
+}
+
+export interface TiebaPageData {
+  title: string;
+  address?: string;
+  siteName?: string;
+  subtitle?: string;
+  blocks: TiebaPageBlock[];
+}
+
+export const TiebaThreadPage: React.FC<{
+  page: TiebaPageData;
+  onNavigateLink?: (pageId: string) => void;
+}> = ({ page, onNavigateLink }) => {
+  const heading = page.blocks.find((b) => b.kind === 'heading');
+  const floors = page.blocks.filter((b) => b.kind === 'post' || b.kind === 'comment');
+  const others = page.blocks.filter((b) => b.kind !== 'heading' && b.kind !== 'post' && b.kind !== 'comment');
+  const barName =
+    (page.subtitle || '').split('·')[0].trim() ||
+    (page.title.match(/_(.+?吧)_百度贴吧/) || [])[1] ||
+    '百度贴吧';
+  const threadTitle = heading?.title || heading?.text || page.title.replace(/_.+?_百度贴吧$/, '');
+  const anchor = (b?: TiebaPageBlock) =>
+    b?.id ? { 'data-director-id': 'ie.block', 'data-director-subid': `ie.block:${b.id}` } : {};
+  const levelOf = (author: string) =>
+    author === '匿名' ? '匿名用户' : `吧友 Lv.${3 + (hueOf(author) % 6)}`;
+
+  const pager = (
+    <div className="w10-tb-page">
+      <span>首页</span>
+      <span>上一页</span>
+      <span className="cur">1</span>
+      <button type="button">2</button>
+      <button type="button">3</button>
+      <span>…</span>
+      <button type="button">下一页</button>
+      <button type="button">尾页</button>
+    </div>
+  );
+
+  return (
+    <div className="w10-tb">
+      <style>{TB_CSS}</style>
+      <div className="w10-tb-top">
+        <div>
+          <span className="w10-tb-link">百度首页</span>
+          <span className="sep">|</span>
+          <span className="w10-tb-link">hao123</span>
+          <span className="sep">|</span>
+          <span>贴吧</span>
+          <span className="sep">|</span>
+          <span>知道</span>
+          <span className="sep">|</span>
+          <span>百科</span>
+        </div>
+        <div>
+          <span style={{ color: '#333' }}>Administrator</span>
+          <span className="sep">|</span>
+          <span>我的i贴吧</span>
+          <span className="sep">|</span>
+          <span>消息(0)</span>
+          <span className="sep">|</span>
+          <span>设置</span>
+          <span className="sep">|</span>
+          <span>退出</span>
+        </div>
+      </div>
+
+      <div className="w10-tb-wrap">
+        <div className="w10-tb-hd">
+          <div className="w10-tb-logo">
+            <img src="/web2010/baidu_logo_sm.gif" alt="百度" height={40} />
+            <span className="w10-tb-logo-txt">贴吧</span>
+          </div>
+          <div>
+            <div className="w10-tb-search-tabs">
+              {['新闻', '网页', '贴吧', '知道', 'MP3', '图片', '视频', '地图'].map((tab) =>
+                tab === '贴吧' ? <b key={tab}>{tab}</b> : <span key={tab} className="w10-tb-link">{tab}</span>,
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input type="text" className="w10-tb-kw" value={barName.replace(/吧$/, '')} readOnly />
+              <button type="button" className="w10-tb-btn w10-tb-btn-main">进入贴吧</button>
+              <button type="button" className="w10-tb-btn">贴吧搜索</button>
+              <span style={{ color: '#0000cc' }}>高级搜索</span>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ marginTop: 4, color: '#666' }}>
+          <span className="w10-tb-link">百度贴吧</span>
+          {' > '}
+          <span className="w10-tb-link">{barName}</span>
+          {' > 浏览帖子'}
+          {page.subtitle && page.subtitle.includes('·') && (
+            <span style={{ marginLeft: 12, color: '#888' }}>{page.subtitle.split('·').slice(1).join('·').trim()}</span>
+          )}
+        </div>
+
+        <div className="w10-tb-thread-hd" {...anchor(heading)}>
+          <span className="w10-tb-thread-title">{threadTitle}</span>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button type="button" className="w10-tb-btn">只看楼主</button>
+            <button type="button" className="w10-tb-btn">收藏</button>
+            <button type="button" className="w10-tb-btn w10-tb-btn-main">回复</button>
+          </div>
+        </div>
+
+        {floors.map((f, i) => {
+          const author = f.author || '匿名';
+          const isOp = i === 0;
+          const lv = levelOf(author);
+          return (
+            <div key={f.id || i} className="w10-tb-post" {...anchor(f)}>
+              <div className="w10-tb-author">
+                <div
+                  className="w10-tb-ava"
+                  style={{ background: `linear-gradient(160deg,hsl(${hueOf(author)},55%,62%),hsl(${hueOf(author)},60%,42%))` }}
+                >
+                  {author.slice(0, 1)}
+                </div>
+                <div className="w10-tb-aname" style={{ color: '#0000cc' }}>{author}</div>
+                <div>
+                  <span className={`w10-tb-lv ${lvOf(lv) >= 7 ? 'hi' : ''}`}>{lv}</span>
+                  {isOp && <span className="w10-tb-op">楼主</span>}
+                </div>
+              </div>
+              <div className="w10-tb-body">
+                <div>
+                  {f.title && f.author && (
+                    <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>{f.title}</div>
+                  )}
+                  {f.text && <div className="w10-tb-text">{f.text}</div>}
+                  {f.imageUrl && (
+                    <img src={f.imageUrl} alt="" style={{ maxWidth: '100%', maxHeight: 360, marginTop: 8, display: 'block' }} />
+                  )}
+                  {f.linkLabel && f.linkPageId && (
+                    <button
+                      type="button"
+                      className="w10-tb-link"
+                      style={{ marginTop: 8, padding: 0, border: 'none', background: 'transparent', fontSize: 12 }}
+                      onClick={() => onNavigateLink?.(f.linkPageId!)}
+                    >
+                      {f.linkLabel}
+                    </button>
+                  )}
+                </div>
+                <div className="w10-tb-foot">
+                  {/^\d+楼$/.test(author) ? <span>{author}</span> : isOp ? <span>楼主</span> : null}
+                  {f.time && <span>{f.time}</span>}
+                  <span style={{ color: '#0000cc' }}>回复</span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        {others.map((b, i) => (
+          <div key={b.id || `o${i}`} className="w10-tb-post" {...anchor(b)}>
+            <div className="w10-tb-body" style={{ minHeight: 0 }}>
+              {b.title && <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>{b.title}</div>}
+              {b.text && <div className="w10-tb-text">{b.text}</div>}
+              {b.imageUrl && (
+                <img src={b.imageUrl} alt="" style={{ maxWidth: '100%', maxHeight: 360, marginTop: 8, display: 'block' }} />
+              )}
+              {b.linkLabel && b.linkPageId && (
+                <button
+                  type="button"
+                  className="w10-tb-link"
+                  style={{ marginTop: 8, padding: 0, border: 'none', background: 'transparent', fontSize: 12 }}
+                  onClick={() => onNavigateLink?.(b.linkPageId!)}
+                >
+                  {b.linkLabel}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+
+        {pager}
+
+        <div className="w10-tb-form">
+          <h4>发表回复</h4>
+          <textarea className="w10-tb-textarea" rows={5} placeholder="输入你的回复内容..." />
+          <div style={{ color: '#888', marginBottom: 8 }}>表情　图片　视频</div>
+          <button type="button" className="w10-tb-btn w10-tb-btn-main">发 表</button>
+        </div>
+
+        <div className="w10-tb-foot-note">
+          <div>
+            <span style={{ color: '#0000cc' }}>贴吧首页</span>　|　<span style={{ color: '#0000cc' }}>意见反馈</span>　|　
+            <span style={{ color: '#0000cc' }}>贴吧协议</span>　|　<span style={{ color: '#0000cc' }}>隐私政策</span>　|　
+            <span style={{ color: '#0000cc' }}>吧主制度</span>
+          </div>
+          <div>©2011 Baidu　使用百度前必读</div>
+        </div>
+      </div>
+    </div>
+  );
+};
