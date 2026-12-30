@@ -1,6 +1,5 @@
-/* Claude 窗 + 倒计时插件。字体走 Google Fonts CDN 动态子集（不打包大字体），
-   离线时回退系统衬线/无衬线。 */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Noto+Sans+SC:wght@400;500&family=Noto+Serif+SC:wght@400;600&display=swap');
+/* Claude 窗 + 倒计时插件。字体由 ClaudeWindow 动态注入 Google Fonts link
+   （不能用 @import：字体 CDN 到不了时整块舞台 CSS 预载失败、舞台黑屏）。 */
 
 .claude-win {
   position: absolute;

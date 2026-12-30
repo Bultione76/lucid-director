@@ -1,0 +1,510 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { STAGE_READY, type DirectorStageApi, type StageProgress } from '../director/stageApi';
+import { stageBinding, studioStagePath } from '../stages/registry';
+import { declaredStepDuration } from '../stages/win7/director/timing';
+import { parseDirectorScript, normalizeToJsonl } from '../stages/win7/director/parser';
+import { SOUND_URLS } from '../stages/win7/director/soundCatalog';
+import './desktop.css';
+
+/**
+ * 电脑版导演台（剪映式布局，跳过入戏 AI 对话层）。
+ * 左分镜 / 中舞台+时间线 / 右参数与音效库；舞台播放走 DirectorStageApi，
+ * 剧本仍是 JSONL 一行一指令，与手机版共用同一份 localStorage 草稿。
+ */
+
+interface StepLine {
+  lineNo: number;
+  raw: string;
+  op: string;
+  obj: Record<string, unknown> | null;
+  ms: number;
+  startMs: number;
+  group: string;
+}
+
+const STAGE_W = 1280;
+const STAGE_H = 720;
+const SCRIPT_KEY = 'lucid-mobile-script';
+const DRAFT_KEY = 'lucid-mobile-draft';
+
+function parseScript(text: string) {
+  const steps: StepLine[] = [];
+  const groups: { name: string; firstStep: number; ms: number }[] = [];
+  let group = '';
+  let clock = 0;
+  text.split('\n').forEach((raw, lineNo) => {
+    const t = raw.trim();
+    if (t.startsWith('//') || t.startsWith('#')) {
+      const m = t.replace(/^\/\/\s*|^#\s*/, '').replace(/=+/g, '').trim();
+      if (m) { group = m; groups.push({ name: m, firstStep: steps.length, ms: 0 }); }
+      return;
+    }
+    if (!t) return;
+    let obj: Record<string, unknown> | null = null;
+    try { obj = JSON.parse(t); } catch { /* 非法行标红 */ }
+    const ms = obj ? Math.max(0, declaredStepDuration(obj).ms || 0) : 0;
+    steps.push({ lineNo, raw, op: obj ? String(obj.op ?? '?') : '⚠ 解析错误', obj, ms, startMs: clock, group });
+    clock += ms;
+    if (groups.length) groups[groups.length - 1].ms += ms;
+  });
+  return { steps, groups, totalMs: clock };
+}
+
+function opClass(op: string) {
+  if (op.startsWith('claude.')) return 'claude';
+  if (op.startsWith('qq.')) return 'qq';
+  if (op.startsWith('camera.')) return 'camera';
+  if (op === 'subtitle') return 'subtitle';
+  if (op.startsWith('audio.')) return 'audio';
+  if (op === 'os.countdown') return 'countdown';
+  if (op === 'wait') return 'wait';
+  if (op === 'type' || op.startsWith('cursor.')) return 'type';
+  if (op.startsWith('ie.') || op.startsWith('web.')) return 'web';
+  return 'scene';
+}
+
+function fmt(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+const NUM_FIELDS = ['ms', 'duration', 'cps', 'holdMs', 'seconds', 'eraseCps', 'hesitateMs', 'afterErasePauseMs', 'readMs', 'typingMs', 'fill', 'maxZoom', 'volume'];
+const TEXT_FIELDS = ['text', 'title', 'label', 'message', 'sound', 'src', 'target'];
+
+// 音效库：内置 catalog 全量，中文名 + 分组。试听直放素材文件，插入走 audio 指令。
+const SOUND_NAMES: Record<string, string> = {
+  'win7-startup': '开机', 'win7-logon': '登录', 'win7-logoff': '注销', 'win7-shutdown': '关机',
+  'win7-ding': '叮', 'win7-error': '错误', 'win7-critical': '严重停止', 'win7-exclamation': '感叹',
+  'win7-balloon': '气泡提示', 'win7-notify': '通知', 'win7-recycle': '回收站', 'win7-nav': '导航点击',
+  'win7-hw-insert': '硬件插入', 'win7-hw-remove': '硬件拔出',
+  'qq-msg': 'QQ 消息', 'qq-online': 'QQ 上线', 'qq-system': 'QQ 系统', 'qq-call': 'QQ 来电',
+  'key-1': '按键 1', 'key-2': '按键 2', 'key-3': '按键 3', 'key-4': '按键 4', 'key-5': '按键 5',
+  'key-space': '空格', 'key-enter': '回车', 'key-backspace': '退格',
+  'mouse-down': '鼠标按下', 'mouse-up': '鼠标抬起',
+};
+const SOUND_GROUPS: { name: string; ids: string[] }[] = [
+  { name: 'QQ', ids: Object.keys(SOUND_URLS).filter(id => id.startsWith('qq-')) },
+  { name: '系统', ids: Object.keys(SOUND_URLS).filter(id => id.startsWith('win7-')) },
+  { name: '键鼠拟音', ids: Object.keys(SOUND_URLS).filter(id => id.startsWith('key-') || id.startsWith('mouse-')) },
+];
+
+export default function DesktopDirector() {
+  const [script, setScript] = useState(() => localStorage.getItem(SCRIPT_KEY) ?? '');
+  const [selected, setSelected] = useState(-1);
+  const [rightTab, setRightTab] = useState<'params' | 'audio'>('params');
+  const [progress, setProgress] = useState<StageProgress | null>(null);
+  const [notice, setNotice] = useState('');
+  const [writerOpen, setWriterOpen] = useState(false);
+  const [draft, setDraft] = useState(() => localStorage.getItem(DRAFT_KEY) ?? '');
+  const [pxPerSec, setPxPerSec] = useState(28);
+  const [exporting, setExporting] = useState<number | null>(null);
+  const [resolution, setResolution] = useState<'1080p' | '1440p'>('1080p');
+  const [insertVolume, setInsertVolume] = useState(0.85);
+  const [insertMode, setInsertMode] = useState<'sfx' | 'play'>('sfx');
+  const [previewId, setPreviewId] = useState('');
+  const draftCheck = useMemo(() => parseDirectorScript(draft), [draft]);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const apiRef = useRef<DirectorStageApi | null>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const stageBoxRef = useRef<HTMLDivElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const exportAbort = useRef<AbortController | null>(null);
+  const [stageScale, setStageScale] = useState(0.6);
+
+  const { steps, groups, totalMs } = useMemo(() => parseScript(script), [script]);
+  const playing = progress?.status === 'playing';
+  // 引擎不报 elapsedMs：用当前指令行推算 + 本地时钟插值
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!playing) return;
+    const t = setInterval(() => setTick(v => v + 1), 250);
+    return () => clearInterval(t);
+  }, [playing]);
+  const lineStartRef = useRef<{ line: number; at: number }>({ line: -1, at: 0 });
+  const curStep = progress ? steps.find(s => s.lineNo + 1 === progress.line) : undefined;
+  if (progress && lineStartRef.current.line !== progress.line) lineStartRef.current = { line: progress.line, at: Date.now() };
+  void tick;
+  const elapsed = progress?.elapsedMs ?? (curStep
+    ? Math.min(curStep.startMs + curStep.ms, curStep.startMs + (playing ? Date.now() - lineStartRef.current.at : 0))
+    : 0);
+  const sel = selected >= 0 ? steps[selected] : undefined;
+  // 时间线顺序排布：块宽按时长、短块保底宽，累积定位不重叠
+  const blockW = steps.map(s => Math.max(44, (s.ms / 1000) * pxPerSec - 3));
+  const blockX: number[] = [];
+  blockW.reduce((acc, w, i) => { blockX[i] = acc; return acc + w + 3; }, 40);
+  const trackW = Math.max(480, (blockX[blockX.length - 1] ?? 40) + (blockW[blockW.length - 1] ?? 0) + 80);
+  const playheadX = (() => {
+    const i = steps.findIndex(s => elapsed < s.startMs + s.ms);
+    if (i < 0) return trackW - 80;
+    const s = steps[i];
+    return blockX[i] + (s.ms ? ((elapsed - s.startMs) / s.ms) * blockW[i] : 0);
+  })();
+
+  useEffect(() => { localStorage.setItem(SCRIPT_KEY, script); }, [script]);
+  useEffect(() => { localStorage.setItem(DRAFT_KEY, draft); }, [draft]);
+
+  useEffect(() => {
+    const ready = (e: MessageEvent) => {
+      if (e.origin === location.origin && e.source === frameRef.current?.contentWindow && e.data === STAGE_READY) {
+        const api = frameRef.current?.contentWindow?.__SIM_DIRECTOR__;
+        if (api) { apiRef.current = api; api.subscribe(setProgress); }
+      }
+    };
+    window.addEventListener('message', ready);
+    return () => window.removeEventListener('message', ready);
+  }, []);
+
+  useEffect(() => {
+    const el = stageBoxRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) setStageScale(Math.min(w / STAGE_W, h / STAGE_H));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el || !playing) return;
+    const x = playheadX;
+    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 120) el.scrollLeft = Math.max(0, x - 80);
+  }, [elapsed, playing, playheadX]);
+
+  const runScript = async (text: string, startMs?: number) => {
+    // 舞台 iframe 可能还在加载，等它就绪再播（最多 15 秒）
+    for (let i = 0; i < 75 && !apiRef.current; i++) await new Promise(r => setTimeout(r, 200));
+    const api = apiRef.current;
+    if (!api) { setNotice('舞台加载超时，刷新页面再试'); return; }
+    setNotice('');
+    const r = await api.run(text, startMs ? { startMs } : undefined);
+    if (r.status === 'failed') setNotice(`第 ${r.line} 行出错：${r.message}`);
+  };
+
+  const play = () => {
+    const api = apiRef.current;
+    if (!api) { setNotice('舞台还没加载好，稍等'); return; }
+    if (playing) { api.pause(); return; }
+    if (progress?.status === 'paused') { api.resume(); return; }
+    if (!script.trim()) { setNotice('先点「写剧本」粘贴剧本'); return; }
+    void runScript(script);
+  };
+
+  const stop = () => { apiRef.current?.stop(); setProgress(null); };
+
+  const importFile = async (f: File) => {
+    const text = await f.text();
+    setScript(normalizeToJsonl(text) ?? text);
+    setSelected(-1);
+    setNotice('已导入剧本');
+  };
+
+  const applyDraft = (andPlay: boolean) => {
+    if (!draft.trim()) { setNotice('先粘贴或写剧本'); return; }
+    const r = parseDirectorScript(draft);
+    if (r.errors.length) { setNotice(`还有 ${r.errors.length} 处错误，先改红字`); return; }
+    const text = normalizeToJsonl(draft) ?? draft.replace(/\r\n/g, '\n');
+    setDraft(text);
+    setScript(text); setSelected(-1); setWriterOpen(false);
+    setNotice(`已载入 ${r.steps.length} 条指令`);
+    if (andPlay) void runScript(text);
+  };
+
+  const exportJsonl = () => {
+    const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '剧本.jsonl';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const exportMp4 = async () => {
+    if (!script.trim()) { setNotice('先载入剧本再导出'); return; }
+    if (exporting !== null) { exportAbort.current?.abort(); return; }
+    try {
+      const { browserMp4Supported, chooseBrowserMp4, renderBrowserMp4 } = await import('../studio/browserMp4');
+      if (!browserMp4Supported()) { setNotice('当前浏览器不支持本机逐帧导出，请用 Chrome 或 Edge'); return; }
+      const handle = await chooseBrowserMp4('入戏导演台');
+      const controller = new AbortController();
+      exportAbort.current = controller;
+      setExporting(0);
+      const result = await renderBrowserMp4(
+        { preset: '16:9', resolution, stageScale: 'large', quality: 'high', stageBinding: stageBinding('win7'), script, baseUrl: null, title: '入戏导演台' },
+        [], handle, controller.signal, frames => setExporting(frames),
+      );
+      setNotice(`MP4 已保存 · ${result.seconds.toFixed(1)} 秒`);
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setNotice(e instanceof Error ? e.message : '导出失败');
+    } finally {
+      setExporting(null);
+      exportAbort.current = null;
+    }
+  };
+
+  const setLines = (lines: string[]) => setScript(lines.join('\n'));
+
+  const updateField = (step: StepLine, field: string, value: unknown) => {
+    if (!step.obj) return;
+    const lines = script.split('\n');
+    lines[step.lineNo] = JSON.stringify({ ...step.obj, [field]: value });
+    setLines(lines);
+  };
+
+  const insertLineAfter = (lineNo: number, text: string) => {
+    const lines = script.split('\n');
+    lines.splice(lineNo + 1, 0, text);
+    setLines(lines);
+  };
+
+  const deleteStep = (step: StepLine) => {
+    const lines = script.split('\n');
+    lines.splice(step.lineNo, 1);
+    setLines(lines);
+    setSelected(-1);
+  };
+
+  const moveStep = (from: number, to: number) => {
+    if (from === to || !steps[from] || !steps[to]) return;
+    const lines = script.split('\n');
+    const [moved] = lines.splice(steps[from].lineNo, 1);
+    const targetLine = steps[to].lineNo + (steps[from].lineNo < steps[to].lineNo ? 0 : 1);
+    lines.splice(targetLine, 0, moved);
+    setLines(lines);
+    setSelected(to);
+  };
+
+  const jumpToStep = (i: number) => {
+    setSelected(i);
+    const el = trackRef.current;
+    if (el && steps[i]) el.scrollLeft = Math.max(0, blockX[i] - 60);
+  };
+
+  const previewSound = (id: string) => {
+    audioRef.current?.pause();
+    const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+    const audio = new Audio(base + SOUND_URLS[id as keyof typeof SOUND_URLS]);
+    audio.volume = insertVolume;
+    audioRef.current = audio;
+    setPreviewId(id);
+    audio.onended = () => setPreviewId('');
+    void audio.play().catch(() => setNotice('试听失败，浏览器拦了自动播放，再点一次'));
+  };
+
+  const insertSound = (id: string) => {
+    const line = insertMode === 'sfx'
+      ? JSON.stringify({ op: 'audio.sfx', sound: id })
+      : JSON.stringify({ op: 'audio.play', src: SOUND_URLS[id as keyof typeof SOUND_URLS], id: `sfx-${id}`, volume: insertVolume });
+    const after = sel ? sel.lineNo : script.split('\n').length - 1;
+    insertLineAfter(after, line);
+    setNotice(`已插入 ${SOUND_NAMES[id] ?? id}${sel ? '（在选中指令之后）' : '（在剧本末尾）'}`);
+  };
+
+  const selNumFields = sel?.obj ? NUM_FIELDS.filter(f => typeof sel.obj![f] === 'number' || (sel.op === 'wait' && f === 'ms') || ((sel.op === 'type' || sel.op === 'claude.user' || sel.op === 'claude.reply') && f === 'cps') || (sel.op.startsWith('audio.') && f === 'volume')) : [];
+  const selTextFields = sel?.obj ? TEXT_FIELDS.filter(f => typeof sel.obj![f] === 'string') : [];
+
+  return (
+    <div className="dd-root">
+      <header className="dd-top">
+        <strong className="dd-logo">入戏导演台</strong>
+        <span className="dd-dim">{steps.length} 条指令 · {fmt(totalMs)}</span>
+        <span className="dd-spacer" />
+        <button className="dd-write" onClick={() => { setDraft(d => d.trim() ? d : script); setWriterOpen(true); }}>写剧本</button>
+        <button className="dd-chip" onClick={() => fileRef.current?.click()}>导入</button>
+        <input ref={fileRef} type="file" accept=".jsonl,.json,.txt" hidden
+          onChange={e => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ''; }} />
+        <button className="dd-chip" onClick={exportJsonl}>导出 JSONL</button>
+        <select className="dd-chip" value={resolution} onChange={e => setResolution(e.target.value as '1080p' | '1440p')} aria-label="导出分辨率">
+          <option value="1080p">1080p</option><option value="1440p">1440p</option>
+        </select>
+        <button className="dd-export" onClick={() => void exportMp4()}>
+          {exporting !== null ? `导出中 ${exporting} 帧 · 点取消` : '导出 MP4'}
+        </button>
+      </header>
+
+      <div className="dd-main">
+        <aside className="dd-shots">
+          <h3>分镜</h3>
+          {groups.length === 0 && <p className="dd-dim">剧本里用 // ===== 1-01 标题 ===== 注释划分分镜</p>}
+          {groups.map((g, i) => (
+            <button key={i} className={`dd-shot${sel && sel.group === g.name ? ' on' : ''}`} onClick={() => jumpToStep(g.firstStep)}>
+              <span>{g.name}</span>
+              <small>{(g.ms / 1000).toFixed(1)}s</small>
+            </button>
+          ))}
+        </aside>
+
+        <section className="dd-center">
+          <div className="dd-stage" ref={stageBoxRef}>
+            <div className="dd-stage-frame" style={{ width: STAGE_W * stageScale, height: STAGE_H * stageScale }}>
+              <iframe ref={frameRef} src={studioStagePath('preview', 'win7')} title="舞台预览" allow="autoplay"
+                width={STAGE_W} height={STAGE_H}
+                style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${stageScale})`, transformOrigin: 'top left' }} />
+            </div>
+          </div>
+
+          <div className="dd-transport">
+            <button className="dd-chip" onClick={stop} aria-label="停止">■</button>
+            <button className="dd-play" onClick={play} aria-label={playing ? '暂停' : '播放'}>{playing ? '❚❚' : '▶'}</button>
+            <span className="dd-time">{fmt(elapsed)} / {fmt(totalMs)}</span>
+            {notice && <span className="dd-notice" role="status">{notice}</span>}
+            <span className="dd-spacer" />
+            <label className="dd-dim">时间线
+              <input type="range" min={8} max={90} value={pxPerSec} onChange={e => setPxPerSec(Number(e.target.value))} />
+            </label>
+          </div>
+
+          <div className="dd-timeline" ref={trackRef}>
+            <div className="dd-track" style={{ width: trackW }}>
+              {groups.map((g, i) => steps[g.firstStep] && (
+                <span key={i} className="dd-group-label" style={{ left: blockX[g.firstStep] }}>{g.name}</span>
+              ))}
+              <div className="dd-playhead" style={{ left: playheadX }} />
+              {steps.length === 0 && <div className="dd-empty">点上方「写剧本」粘贴剧本，这里一行一条指令排成时间线</div>}
+              {steps.map((s, i) => (
+                <button key={s.lineNo} draggable
+                  className={`dd-block dd-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 ? ' now' : ''}`}
+                  style={{ left: blockX[i], width: blockW[i] }}
+                  onClick={() => setSelected(i)}
+                  onDragStart={e => e.dataTransfer.setData('text/plain', String(i))}
+                  onDragOver={e => e.preventDefault()}
+                  onDrop={e => { e.preventDefault(); moveStep(Number(e.dataTransfer.getData('text/plain')), i); }}
+                  title={`${s.op} ${(s.ms / 1000).toFixed(1)}s · 拖动排序`}>
+                  <span>{s.op}</span>
+                  {s.ms > 0 && <small>{(s.ms / 1000).toFixed(1)}s</small>}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <aside className="dd-right">
+          <nav className="dd-tabs">
+            <button className={rightTab === 'params' ? 'on' : ''} onClick={() => setRightTab('params')}>参数</button>
+            <button className={rightTab === 'audio' ? 'on' : ''} onClick={() => setRightTab('audio')}>音效库</button>
+          </nav>
+
+          {rightTab === 'params' && (
+            sel ? (
+              <div className="dd-params">
+                <div className="dd-params-head">
+                  <strong>{sel.op}</strong>
+                  <span className="dd-dim">第 {sel.lineNo + 1} 行{sel.group ? ` · ${sel.group}` : ''}</span>
+                </div>
+                {selNumFields.map(f => (
+                  <label key={f} className="dd-field">
+                    <span>{f}</span>
+                    {f === 'volume' ? (
+                      <span className="dd-volume">
+                        <input type="range" min={0} max={1} step={0.01} value={Number(sel.obj![f] ?? 0.85)}
+                          onChange={e => updateField(sel, f, Number(e.target.value))} />
+                        <em>{Number(sel.obj![f] ?? 0.85).toFixed(2)}</em>
+                      </span>
+                    ) : (
+                      <input type="number" step="any" defaultValue={Number(sel.obj![f] ?? (f === 'cps' ? 5.8 : 0))}
+                        key={`${sel.lineNo}-${f}-${String(sel.obj![f])}`}
+                        onBlur={e => updateField(sel, f, Number(e.target.value))}
+                        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+                    )}
+                  </label>
+                ))}
+                {selTextFields.map(f => (
+                  <label key={f} className="dd-field dd-field-text">
+                    <span>{f}</span>
+                    <textarea rows={Math.min(5, Math.ceil(String(sel.obj![f]).length / 24) + 1)} defaultValue={String(sel.obj![f])}
+                      key={`${sel.lineNo}-${f}`}
+                      onBlur={e => updateField(sel, f, e.target.value)} />
+                  </label>
+                ))}
+                <div className="dd-row-btns">
+                  <button className="dd-chip" onClick={() => void runScript(script, sel.startMs)}>从此处播放</button>
+                  <button className="dd-chip" onClick={() => insertLineAfter(sel.lineNo, sel.raw)}>复制一条</button>
+                  <button className="dd-chip dd-danger" onClick={() => deleteStep(sel)}>删除</button>
+                </div>
+                <details className="dd-raw">
+                  <summary>原始 JSON</summary>
+                  <code>{sel.raw}</code>
+                </details>
+              </div>
+            ) : (
+              <div className="dd-params">
+                <p className="dd-dim">点时间线上的指令块，在这里改停顿、打字速度、音量等参数。</p>
+                <dl className="dd-stats">
+                  <div><dt>总时长</dt><dd>{fmt(totalMs)}</dd></div>
+                  <div><dt>指令</dt><dd>{steps.length} 条</dd></div>
+                  <div><dt>分镜</dt><dd>{groups.length} 个</dd></div>
+                </dl>
+              </div>
+            )
+          )}
+
+          {rightTab === 'audio' && (
+            <div className="dd-audiolib">
+              <div className="dd-audio-ctl">
+                <label className="dd-field">
+                  <span>插入方式</span>
+                  <select value={insertMode} onChange={e => setInsertMode(e.target.value as 'sfx' | 'play')}>
+                    <option value="sfx">audio.sfx 内置音效</option>
+                    <option value="play">audio.play 带音量</option>
+                  </select>
+                </label>
+                <label className="dd-field">
+                  <span>音量</span>
+                  <span className="dd-volume">
+                    <input type="range" min={0} max={1} step={0.01} value={insertVolume} onChange={e => setInsertVolume(Number(e.target.value))} />
+                    <em>{insertVolume.toFixed(2)}</em>
+                  </span>
+                </label>
+                <p className="dd-dim">点「插入」加到{sel ? '选中指令之后' : '剧本末尾'}；sfx 音量固定，要调音量选 audio.play。</p>
+              </div>
+              {SOUND_GROUPS.map(g => (
+                <div key={g.name} className="dd-sound-group">
+                  <h4>{g.name}</h4>
+                  {g.ids.map(id => (
+                    <div key={id} className="dd-sound">
+                      <span className="dd-sound-name">{SOUND_NAMES[id] ?? id}<small>{id}</small></span>
+                      <button className="dd-chip" onClick={() => previewSound(id)}>{previewId === id ? '♪…' : '试听'}</button>
+                      <button className="dd-chip dd-insert" onClick={() => insertSound(id)}>插入</button>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {writerOpen && (
+        <div className="dd-writer-backdrop" role="dialog" aria-label="写剧本">
+          <div className="dd-writer">
+            <header>
+              <strong>写剧本</strong>
+              <span className={draftCheck.errors.length ? 'dd-bad' : 'dd-good'}>
+                {draft.trim() ? (draftCheck.errors.length ? `${draftCheck.errors.length} 处错误` : `校验通过 · ${draftCheck.steps.length} 条`) : '粘贴 JSONL，一行一条'}
+              </span>
+              <span className="dd-spacer" />
+              <button className="dd-chip" onClick={() => setWriterOpen(false)}>关闭</button>
+            </header>
+            <textarea value={draft} autoFocus spellCheck={false} wrap="off"
+              placeholder={'把剧本粘贴到这里，一行一条指令\n// 注释行可以保留\n{"op":"wait","ms":1000}'}
+              onChange={e => setDraft(e.target.value)} />
+            {draftCheck.errors.length > 0 && (
+              <div className="dd-writer-errors">
+                {draftCheck.errors.slice(0, 20).map((e, i) => <div key={i}><code>第{e.line}行</code>{e.message}</div>)}
+                {draftCheck.errors.length > 20 && <div>…还有 {draftCheck.errors.length - 20} 处</div>}
+              </div>
+            )}
+            <footer>
+              <button className="dd-chip" onClick={() => setDraft('')}>清空</button>
+              <button className="dd-chip" onClick={() => applyDraft(false)}>载入</button>
+              <button className="dd-export" onClick={() => applyDraft(true)}>载入并播放</button>
+            </footer>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

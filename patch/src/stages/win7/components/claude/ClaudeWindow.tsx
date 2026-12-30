@@ -1,6 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './claude.css';
 
+// 字体动态注入：加载失败只回退系统字体，不拖垮舞台
+if (typeof document !== 'undefined' && !document.querySelector('link[data-claude-fonts]')) {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.dataset.claudeFonts = '1';
+  link.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Noto+Sans+SC:wght@400;500&family=Noto+Serif+SC:wght@400;600&display=swap';
+  document.head.appendChild(link);
+}
+
 /**
  * Claude 对话窗 + 倒计时插件（《灯架倒下》魔改组件）。
  * 现代扁平毛玻璃圆角窗，与 Win7 桌面形成未来感对比。
