@@ -141,6 +141,20 @@ export default function DesktopDirector() {
     return blockX[i] + (s.ms ? ((elapsed - s.startMs) / s.ms) * blockW[i] : 0);
   })();
 
+  // 预加载 MP4 导出模块（14K）：点导出时保存对话框才能在点击手势内立刻弹出，
+  // 不然等网络加载完手势过期，浏览器会拦下对话框、看起来像点了没反应
+  useEffect(() => {
+    const t = setTimeout(() => { void import('../studio/browserMp4').catch(() => { /* 点导出时再报错 */ }); }, 1500);
+    return () => clearTimeout(t);
+  }, []);
+
+  // 提示自动消失（长提示多留一会儿）
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), notice.length > 40 ? 12000 : 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   useEffect(() => { localStorage.setItem(SCRIPT_KEY, script); }, [script]);
   useEffect(() => { localStorage.setItem(DRAFT_KEY, draft); }, [draft]);
 
@@ -214,31 +228,57 @@ export default function DesktopDirector() {
   };
 
   const exportJsonl = () => {
+    if (!script.trim()) { setNotice('还没有剧本：先点「写剧本」粘贴，或「导入」剧本文件，再导出'); return; }
     const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = '剧本.jsonl';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    setNotice(`已导出 剧本.jsonl（${steps.length} 条指令），看浏览器下载栏`);
+  };
+
+  // MP4 逐帧导出依赖的浏览器能力，逐项查清缺哪项，提示才说得明白
+  const mp4Missing = (): string[] => {
+    const w = window as Window & { showSaveFilePicker?: unknown };
+    const missing: string[] = [];
+    if (!window.isSecureContext) missing.push('安全上下文（需 https 打开）');
+    if (typeof w.showSaveFilePicker !== 'function') missing.push('保存文件对话框');
+    if (!('requestPaint' in document.createElement('canvas')) || !('drawElementImage' in CanvasRenderingContext2D.prototype)) missing.push('逐帧绘制舞台（HTML-in-Canvas）');
+    if (typeof OffscreenCanvas !== 'function') missing.push('离屏画布');
+    if (typeof VideoEncoder !== 'function' || typeof AudioEncoder !== 'function') missing.push('视频/音频编码（WebCodecs）');
+    return missing;
   };
 
   const exportMp4 = async () => {
-    if (!script.trim()) { setNotice('先载入剧本再导出'); return; }
-    if (exporting !== null) { exportAbort.current?.abort(); return; }
+    if (exporting !== null && exporting >= 0) { exportAbort.current?.abort(); return; }
+    if (exporting !== null) return;
+    if (!script.trim()) { setNotice('还没有剧本：先点「写剧本」粘贴，或「导入」剧本文件，再导出 MP4'); return; }
+    const missing = mp4Missing();
+    if (missing.length) {
+      setNotice(`这个浏览器导不了 MP4，缺：${missing.join('、')}。请用最新版 Chrome 或 Edge 打开本页；若已是 Chrome，在地址栏打开 chrome://flags/#canvas-draw-element 设为 Enabled 后重启浏览器再试`);
+      return;
+    }
+    setExporting(-1);
+    setNotice('正在准备导出，马上弹出保存位置选择…');
     try {
-      const { browserMp4Supported, chooseBrowserMp4, renderBrowserMp4 } = await import('../studio/browserMp4');
-      if (!browserMp4Supported()) { setNotice('当前浏览器不支持本机逐帧导出，请用 Chrome 或 Edge'); return; }
+      const { chooseBrowserMp4, renderBrowserMp4 } = await import('../studio/browserMp4');
       const handle = await chooseBrowserMp4('入戏导演台');
       const controller = new AbortController();
       exportAbort.current = controller;
       setExporting(0);
+      setNotice('开始逐帧导出，别关这个页面…');
       const result = await renderBrowserMp4(
         { preset: '16:9', resolution, stageScale: 'large', quality: 'high', stageBinding: stageBinding('win7'), script, baseUrl: null, title: '入戏导演台' },
         [], handle, controller.signal, frames => setExporting(frames),
       );
       setNotice(`MP4 已保存 · ${result.seconds.toFixed(1)} 秒`);
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === 'AbortError')) setNotice(e instanceof Error ? e.message : '导出失败');
+      if (e instanceof DOMException && e.name === 'AbortError') setNotice('已取消导出');
+      else if (e instanceof DOMException && e.name === 'SecurityError') setNotice('浏览器拦了保存对话框，再点一次「导出 MP4」试试');
+      else setNotice(`导出失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setExporting(null);
       exportAbort.current = null;
@@ -308,6 +348,9 @@ export default function DesktopDirector() {
 
   return (
     <div className="dd-root">
+      {notice && (
+        <button className="dd-toast" role="status" onClick={() => setNotice('')} title="点一下关闭">{notice}</button>
+      )}
       <header className="dd-top">
         <strong className="dd-logo">入戏导演台</strong>
         <span className="dd-dim">{steps.length} 条指令 · {fmt(totalMs)}</span>
@@ -321,7 +364,7 @@ export default function DesktopDirector() {
           <option value="1080p">1080p</option><option value="1440p">1440p</option>
         </select>
         <button className="dd-export" onClick={() => void exportMp4()}>
-          {exporting !== null ? `导出中 ${exporting} 帧 · 点取消` : '导出 MP4'}
+          {exporting === null ? '导出 MP4' : exporting < 0 ? '准备导出…' : `导出中 ${exporting} 帧 · 点取消`}
         </button>
       </header>
 
