@@ -1645,6 +1645,49 @@ export function installAssetBaseRewrite() {
   PatchedAudio.prototype = OriginalAudio.prototype;
   window.Audio = PatchedAudio;
 
+  // 站内路由跳转：上游 sectionUrl 等生成写死的 /studio?... 后直接
+  // history.pushState，地址会丢掉 /lucid-director 前缀，刷新/后续资源全错位。
+  // history、location.assign/replace、window.open 全部包一层改写。
+  const rewriteNavUrl = (url: string | URL | null | undefined): string | URL | null | undefined => {
+    if (url == null || url === '') return url;
+    if (url instanceof URL) {
+      if (url.origin !== window.location.origin) return url;
+      const rewritten = rewriteAssetUrl(url.pathname + url.search + url.hash);
+      return rewritten === url.pathname + url.search + url.hash ? url : new URL(rewritten, url.origin);
+    }
+    return rewriteAssetUrl(url);
+  };
+  for (const method of ['pushState', 'replaceState'] as const) {
+    const original = window.history[method].bind(window.history);
+    window.history[method] = (state: unknown, title: string, url?: string | URL | null) =>
+      original(state, title, rewriteNavUrl(url) as string | URL | null | undefined);
+  }
+  const locationProto = Object.getPrototypeOf(window.location) as Location;
+  for (const method of ['assign', 'replace'] as const) {
+    const original = locationProto[method];
+    if (typeof original !== 'function') continue;
+    try {
+      Object.defineProperty(locationProto, method, {
+        configurable: true,
+        writable: true,
+        value(url: string) {
+          return original.call(window.location, rewriteAssetUrl(url));
+        },
+      });
+    } catch { /* Location 方法不可改时靠 history 改写兜底 */ }
+  }
+  const originalWindowOpen = window.open.bind(window);
+  window.open = (url?: string | URL, target?: string, features?: string) =>
+    originalWindowOpen(rewriteNavUrl(url) as string | URL | undefined, target, features);
+
+  // 点击兜底：innerHTML 拼的 <a href="/studio"> 不走 setter，点之前先改 href
+  document.addEventListener('click', (event) => {
+    const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!anchor) return;
+    const href = anchor.getAttribute('href');
+    if (href && rewriteAssetUrl(href) !== href) anchor.setAttribute('href', rewriteAssetUrl(href));
+  }, true);
+
   // 兜底：已插入 DOM 的破图/背景（例如 innerHTML 拼出来的 img）
   const fixElement = (el: Element) => {
     if (el instanceof HTMLImageElement) {
