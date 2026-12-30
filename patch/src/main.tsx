@@ -36,7 +36,7 @@ function Root({ retry }: { retry: boolean }) {
   if (path === STUDIO_LOGIN_PATH) return <Login />;
   const narrow = window.matchMedia('(max-width: 820px)').matches;
   if (path === '/mobile' || (narrow && (path === STUDIO_PATH || path === '/' || path === ''))) return <MobileDirector />;
-  if (path === STUDIO_PATH || path.startsWith(`${STUDIO_PATH}/`)) return <Studio />;
+  if (path === '/' || path === '' || path === STUDIO_PATH || path.startsWith(`${STUDIO_PATH}/`)) return <Studio />;
   if (standaloneStory || path.startsWith(`${REPLAY_PATH}/`)) return <Replay />;
   if (stage) {
     const View = runtimes[stage.id].View;

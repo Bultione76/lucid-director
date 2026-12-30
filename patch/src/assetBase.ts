@@ -13,6 +13,11 @@ const ASSET_DIRS = new Set([
 const ASSET_FILES = new Set([
   'favicon.png', 'apple-touch-icon.png', 'screenlife.svg', 'env-config.js',
 ]);
+// 站内路由同样写死根绝对路径（/studio、/simulator 等），子路径部署时点过去会跳出前缀 404。
+// /api 不列：后端接口本就不存在，补前缀也只是换个 404。
+const ROUTE_DIRS = new Set([
+  'studio', 'simulator', 'support', 'demo', 'replay', 'works', 'mobile', 'stage',
+]);
 
 
 // Win7 的 .ico 多为多帧结构且首帧是 4bpp BMP，Android 浏览器选帧渲染会破图/压成细缝
@@ -1545,7 +1550,7 @@ export function rewriteAssetUrl(url: string): string {
   if (!url.startsWith('/') || url.startsWith('//')) return url;
   if (url === BASE || url.startsWith(`${BASE}/`)) return url;
   const first = url.slice(1).split(/[/?#]/, 1)[0];
-  if (ASSET_DIRS.has(first) || ASSET_FILES.has(first)) return BASE + url;
+  if (url === '/' || ASSET_DIRS.has(first) || ASSET_FILES.has(first) || ROUTE_DIRS.has(first)) return BASE + url;
   return url;
 }
 
@@ -1579,6 +1584,7 @@ export function installAssetBaseRewrite() {
   patchSrcSetter(HTMLMediaElement.prototype, 'src');
   patchSrcSetter(HTMLSourceElement.prototype, 'src');
   patchSrcSetter(HTMLLinkElement.prototype, 'href');
+  patchSrcSetter(HTMLAnchorElement.prototype, 'href');
   patchSrcSetter(HTMLScriptElement.prototype, 'src');
   patchSrcSetter(HTMLVideoElement.prototype, 'poster');
 
