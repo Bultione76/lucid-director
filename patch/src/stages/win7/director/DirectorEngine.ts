@@ -2332,16 +2332,60 @@ export class DirectorEngine {
       }
       case 'claude.user': {
         this.bridge.claudeOpen();
-        const chars = Array.from(step.text);
         const cps = Math.max(1, step.cps ?? 7);
+        // 中文走搜狗拼音表演：逐字母出候选框，空格上屏（与 type 指令同一套节奏）
+        const letterDelay = Math.max(42, Math.min(115, Math.round((1000 / cps) * 0.36)));
         let draft = '';
-        for (const ch of chars) {
-          draft += ch;
-          this.bridge.claudeSetDraft(draft);
-          await this.sleep(1000 / cps, myRun);
+        this.bridge.claudeSetDraft(draft);
+        await this.sleep(80, myRun);
+        const typeRaw = async (text: string) => {
+          for (const ch of Array.from(text)) {
+            draft += ch;
+            this.bridge.claudeSetDraft(draft);
+            if (!this.validating) soundEngine.playKeystroke(ch === ' ' ? 'space' : 'key');
+            await this.sleep(1000 / cps, myRun);
+          }
+        };
+        try {
+          if (this.validating) {
+            draft = step.text;
+            this.bridge.claudeSetDraft(draft);
+          } else {
+            for (const tok of segmentForSogouIme(step.text)) {
+              if (tok.kind === 'raw') {
+                this.cb.setIme(() => ({ ...INITIAL_IME_STATE }));
+                await typeRaw(tok.text);
+                continue;
+              }
+              const input = this.findElementNow('claude.input');
+              const rect = input ? this.getStageRect(input) : { x: 700, y: 560, width: 0, height: 54 };
+              const maxY = (this.cb.getStageEl()?.offsetHeight || 720) - 122;
+              for (const frame of buildSogouFrames(tok.text)) {
+                this.cb.setIme(() => ({
+                  visible: true,
+                  x: rect.x,
+                  y: Math.min(maxY, rect.y + rect.height + 2),
+                  pinyin: frame.displayPinyin,
+                  candidates: frame.candidates,
+                  selectedIdx: 0,
+                }));
+                soundEngine.playKeystroke('key');
+                await this.sleep(letterDelay * (0.72 + Math.random() * 0.56), myRun);
+              }
+              await this.sleep(90, myRun);
+              soundEngine.playKeystroke('space');
+              this.cb.setIme(() => ({ ...INITIAL_IME_STATE }));
+              draft += tok.text;
+              this.bridge.claudeSetDraft(draft);
+              await this.sleep(80, myRun);
+            }
+          }
+        } finally {
+          this.cb.setIme(() => ({ ...INITIAL_IME_STATE }));
         }
         if (step.hesitateMs) await this.sleep(step.hesitateMs, myRun);
         await this.sleep(280, myRun);
+        if (!this.validating) soundEngine.playKeystroke('enter');
         this.bridge.claudeSendUser(step.text);
         await this.sleep(350, myRun);
         return;
