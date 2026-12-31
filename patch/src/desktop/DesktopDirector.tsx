@@ -4,6 +4,7 @@ import { stageBinding, studioStagePath } from '../stages/registry';
 import { declaredStepDuration } from '../stages/win7/director/timing';
 import { parseDirectorScript, normalizeToJsonl } from '../stages/win7/director/parser';
 import { SOUND_URLS } from '../stages/win7/director/soundCatalog';
+import AssetLibrary from '../AssetLibrary';
 import './desktop.css';
 
 /**
@@ -91,7 +92,7 @@ const SOUND_GROUPS: { name: string; ids: string[] }[] = [
 export default function DesktopDirector() {
   const [script, setScript] = useState(() => localStorage.getItem(SCRIPT_KEY) ?? '');
   const [selected, setSelected] = useState(-1);
-  const [rightTab, setRightTab] = useState<'params' | 'audio'>('params');
+  const [rightTab, setRightTab] = useState<'params' | 'audio' | 'assets'>('params');
   const [progress, setProgress] = useState<StageProgress | null>(null);
   const [notice, setNotice] = useState('');
   const [writerOpen, setWriterOpen] = useState(false);
@@ -428,6 +429,7 @@ export default function DesktopDirector() {
           <nav className="dd-tabs">
             <button className={rightTab === 'params' ? 'on' : ''} onClick={() => setRightTab('params')}>参数</button>
             <button className={rightTab === 'audio' ? 'on' : ''} onClick={() => setRightTab('audio')}>音效库</button>
+            <button className={rightTab === 'assets' ? 'on' : ''} onClick={() => setRightTab('assets')}>素材</button>
           </nav>
 
           {rightTab === 'params' && (
@@ -483,6 +485,8 @@ export default function DesktopDirector() {
               </div>
             )
           )}
+
+          {rightTab === 'assets' && <AssetLibrary onNotice={setNotice} />}
 
           {rightTab === 'audio' && (
             <div className="dd-audiolib">

@@ -3,6 +3,7 @@ import { STAGE_READY, type DirectorStageApi, type StageProgress } from '../direc
 import { studioStagePath } from '../stages/registry';
 import { declaredStepDuration } from '../stages/win7/director/timing';
 import { parseDirectorScript, normalizeToJsonl } from '../stages/win7/director/parser';
+import AssetLibrary from '../AssetLibrary';
 import './mobile.css';
 
 /**
@@ -70,7 +71,7 @@ const NUM_FIELDS = ['ms', 'duration', 'cps', 'holdMs', 'seconds', 'eraseCps', 'h
 export default function MobileDirector() {
   const [script, setScript] = useState(() => localStorage.getItem('lucid-mobile-script') ?? '');
   const [selected, setSelected] = useState(-1);
-  const [tab, setTab] = useState<'shots' | 'steps' | 'subtitle' | 'audio' | 'export'>('steps');
+  const [tab, setTab] = useState<'shots' | 'steps' | 'subtitle' | 'audio' | 'assets' | 'export'>('steps');
   const [progress, setProgress] = useState<StageProgress | null>(null);
   const [resolution, setResolution] = useState('1080p');
   const [notice, setNotice] = useState('');
@@ -263,6 +264,7 @@ export default function MobileDirector() {
         )}
         {tab === 'subtitle' && <p className="md-dim md-pad">字幕指令（subtitle）在时间线里是紫色块，点它改 duration。批量字幕编辑后加。</p>}
         {tab === 'audio' && <p className="md-dim md-pad">音效指令（audio.*）在时间线里是绿色块。音效库后加。</p>}
+        {tab === 'assets' && <AssetLibrary onNotice={setNotice} />}
         {tab === 'export' && (
           <div className="md-list">
             <button className="md-row" onClick={exportJsonl}>导出剧本 JSONL</button>
@@ -272,7 +274,7 @@ export default function MobileDirector() {
       </section>
 
       <nav className="md-tabs">
-        {([['shots', '分镜'], ['steps', '指令'], ['subtitle', '字幕'], ['audio', '音效'], ['export', '导出']] as const).map(([k, label]) => (
+        {([['shots', '分镜'], ['steps', '指令'], ['subtitle', '字幕'], ['audio', '音效'], ['assets', '素材'], ['export', '导出']] as const).map(([k, label]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>
         ))}
       </nav>

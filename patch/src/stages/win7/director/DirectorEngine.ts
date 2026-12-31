@@ -22,6 +22,7 @@ import {
   INITIAL_SUBTITLE_STATE,
 } from './CameraStage';
 import { resolveStoryAssetUrl } from '../../../director/storyLoader';
+import { resolveLocalAssetRef } from '../../../localAssets';
 import type { DirectorRunResult, DirectorStatus } from '../../../director/stageApi';
 import type { StageCheckIssue } from '../../../director/stageCheckProtocol';
 import {
@@ -152,6 +153,10 @@ export class DirectorEngine {
   }
 
   private resolveAsset(url: string | undefined | null): string | undefined {
+    // asset:素材名 → 导演台本地素材库（用户导入、只存本机浏览器，不进公开仓库）
+    if (url && url.trim().startsWith('asset:')) {
+      return resolveLocalAssetRef(url.trim());
+    }
     return resolveStoryAssetUrl(url, this.storyBaseUrl);
   }
 
