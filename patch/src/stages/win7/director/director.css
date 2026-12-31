@@ -1,0 +1,158 @@
+/* ==================== DIRECTOR STAGE & GHOST CURSOR ==================== */
+.director-ghost-cursor {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  pointer-events: none;
+  z-index: 99980;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.42));
+  transform-origin: 0 0;
+  transition: transform 65ms ease;
+}
+.director-ghost-cursor.clicking {
+  transform: scale(0.88);
+}
+
+.director-click-ripple {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
+  margin-top: -17px;
+  border-radius: 50%;
+  border: 2px solid rgba(110, 210, 255, 0.92);
+  background: rgba(110, 210, 255, 0.22);
+  pointer-events: none;
+  z-index: 99979;
+  animation: directorRipple 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes directorRipple {
+  0% {
+    transform: scale(0.28);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+/* ==================== CINEMATIC SUBTITLE BAR ==================== */
+/* Standalone exports use the whole portrait viewport. The same frame may also
+   be inset in a landscape monitor. Scale dialogue with the actual film width. */
+[data-film-ratio="9:16"] {
+  --portrait-caption: max(14px, min(4.2vw, 2.3625vh));
+}
+@media (orientation: portrait) {
+  [data-film-ratio="full"] {
+    --portrait-caption: max(14px, 4.2vw);
+  }
+}
+[data-film-ratio] {
+  --portrait-title: calc(var(--portrait-caption) * 1.42);
+  --portrait-subtitle: calc(var(--portrait-caption) * .86);
+  --portrait-caption-gap: calc(var(--portrait-caption) * .62);
+  --portrait-subtitle-bottom: calc(var(--portrait-caption) * 4.6);
+  --portrait-subtitle-top: calc(var(--portrait-caption) * 2.8);
+  --portrait-caption-width: calc(var(--portrait-caption) * 20);
+}
+.director-subtitle-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--portrait-caption, 40px);
+}
+.director-subtitle-wrap.pos-bottom {
+  bottom: var(--portrait-subtitle-bottom, 58px);
+}
+.director-subtitle-wrap.pos-top {
+  top: var(--portrait-subtitle-top, 28px);
+}
+.director-subtitle-wrap.pos-center {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.director-subtitle-box {
+  /* 手机可读：舞台坐标系 40px（1280x720 舞台），随镜头推拉缩放 */
+  max-width: 1180px;
+  padding: .56em 1.15em;
+  border-radius: .38em;
+  background: rgba(9, 9, 11, 0.82);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  color: #FAFAFA;
+  font-size: 40px;
+  line-height: 1.5;
+  letter-spacing: 0.3px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  display: inline-flex;
+  align-items: center;
+  gap: .5em;
+  overflow-wrap: anywhere;
+  animation: directorSubIn 220ms ease-out;
+}
+
+.director-subtitle-speaker {
+  flex: none;
+  max-width: 32%;
+  padding: .08em .58em;
+  border-radius: .33em;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #E4E4E7;
+  font-size: .78em;
+  font-weight: 600;
+}
+
+@keyframes directorSubIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Free play only. Never mounted in a filmed frame. */
+.director-launcher {
+  position: fixed;
+  top: 10px;
+  right: 12px;
+  z-index: 99997;
+  display: flex;
+  gap: 6px;
+}
+.director-launcher-pill {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(9, 9, 11, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #FAFAFA;
+  font-family: 'Segoe UI', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  cursor: var(--w7-cur-pointer);
+  text-decoration: none;
+  opacity: 0.82;
+  transition: opacity 150ms ease, background 150ms ease, border-color 150ms ease;
+}
+.director-launcher-pill:hover {
+  opacity: 1;
+  background: rgba(24, 24, 27, 0.94);
+  border-color: rgba(255, 255, 255, 0.26);
+}
