@@ -4,6 +4,7 @@ import { studioStagePath } from '../stages/registry';
 import { declaredStepDuration } from '../stages/win7/director/timing';
 import { parseDirectorScript, normalizeToJsonl } from '../stages/win7/director/parser';
 import AssetLibrary from '../AssetLibrary';
+import { useSegments, SegmentList, LineWriter } from '../segments';
 import './mobile.css';
 
 /**
@@ -69,16 +70,20 @@ function fmt(ms: number) {
 const NUM_FIELDS = ['ms', 'duration', 'cps', 'holdMs', 'seconds', 'eraseCps', 'hesitateMs', 'afterErasePauseMs', 'readMs', 'typingMs', 'fill', 'maxZoom', 'volume'];
 
 export default function MobileDirector() {
-  const [script, setScript] = useState(() => localStorage.getItem('lucid-mobile-script') ?? '');
+  const seg = useSegments();
+  const script = seg.active.script;
+  const setScript = seg.updateActiveScript;
   const [selected, setSelected] = useState(-1);
   const [tab, setTab] = useState<'shots' | 'steps' | 'subtitle' | 'audio' | 'assets' | 'export'>('steps');
   const [progress, setProgress] = useState<StageProgress | null>(null);
   const [resolution, setResolution] = useState('1080p');
   const [notice, setNotice] = useState('');
   const [writerOpen, setWriterOpen] = useState(false);
-  const [draft, setDraft] = useState(() => localStorage.getItem('lucid-mobile-draft') ?? '');
+  const [draft, setDraft] = useState('');
+  const [jump, setJump] = useState<{ line: number; nonce: number } | null>(null);
   const draftCheck = useMemo(() => parseDirectorScript(draft), [draft]);
-  useEffect(() => { localStorage.setItem('lucid-mobile-draft', draft); }, [draft]);
+  useEffect(() => { if (writerOpen) localStorage.setItem(`lucid-draft-${seg.active.id}`, draft); }, [draft, writerOpen, seg.active.id]);
+  useEffect(() => { setSelected(-1); }, [seg.active.id]);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const apiRef = useRef<DirectorStageApi | null>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -87,10 +92,11 @@ export default function MobileDirector() {
   const [stageScale, setStageScale] = useState(0.3);
 
   const { steps, groups, totalMs } = useMemo(() => parseScript(script), [script]);
+  const prefixMs = useMemo(() => parseScript(seg.prefixScript).totalMs, [seg.prefixScript]);
+  const prefixLines = seg.prefixScript ? seg.prefixScript.split('\n').length : 0;
+  const combinedScript = seg.prefixScript ? `${seg.prefixScript}\n${script}` : script;
   const playing = progress?.status === 'playing';
   const elapsed = progress?.elapsedMs ?? 0;
-
-  useEffect(() => { localStorage.setItem('lucid-mobile-script', script); }, [script]);
 
   useEffect(() => {
     const ready = (e: MessageEvent) => {
@@ -127,9 +133,9 @@ export default function MobileDirector() {
     if (!api) { setNotice('舞台还没加载好，稍等'); return; }
     if (playing) { api.pause(); return; }
     if (progress?.status === 'paused') { api.resume(); return; }
-    if (!script.trim()) { setNotice('先点「写剧本」粘贴剧本'); return; }
+    if (!script.trim()) { setNotice('先点「写剧本」给这一段粘贴剧本'); return; }
     setNotice('');
-    const r = await api.run(script);
+    const r = await api.run(combinedScript, { startMs: prefixMs });
     if (r.status === 'failed') setNotice(`第 ${r.line} 行出错：${r.message}`);
   };
 
@@ -140,7 +146,7 @@ export default function MobileDirector() {
     const normalized = normalizeToJsonl(text);
     setScript(normalized ?? text);
     setSelected(-1);
-    setNotice('已导入剧本');
+    setNotice(`已导入到「${seg.active.name}」`);
   };
 
   const applyDraft = async (andPlay: boolean) => {
@@ -151,17 +157,18 @@ export default function MobileDirector() {
     const text = normalizeToJsonl(draft) ?? draft.replace(/\r\n/g, '\n');
     setDraft(text);
     setScript(text); setSelected(-1); setWriterOpen(false);
-    setNotice(`已载入 ${r.steps.length} 条指令`);
+    setNotice(`已载入 ${r.steps.length} 条指令到「${seg.active.name}」`);
     if (andPlay) {
       const api = apiRef.current;
       if (!api) { setNotice('舞台还没加载好，稍等再点播放'); return; }
-      const res = await api.run(text);
+      const res = await api.run(seg.prefixScript ? `${seg.prefixScript}\n${text}` : text, { startMs: prefixMs });
       if (res.status === 'failed') setNotice(`第 ${res.line} 行出错：${res.message}`);
     }
   };
 
   const exportJsonl = () => {
-    const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([seg.wholeScript], { type: 'text/plain;charset=utf-8' });
+    setNotice(`已导出整集（${seg.segments.length} 段拼接${seg.disconnectedCount ? `，${seg.disconnectedCount} 段已断开` : ''}）`);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = '剧本.jsonl';
@@ -184,7 +191,7 @@ export default function MobileDirector() {
     if (!step || !api || !script.trim()) return;
     if (playing) api.stop();
     setNotice('');
-    const r = await api.run(script, { startMs: step.startMs, startPaused: !andPlay });
+    const r = await api.run(combinedScript, { startMs: prefixMs + step.startMs, startPaused: !andPlay });
     if (r.status === 'failed') setNotice(`第 ${r.line} 行出错：${r.message}`);
   };
 
@@ -201,7 +208,7 @@ export default function MobileDirector() {
     <div className="md-root">
       <header className="md-top">
         <button className="md-icon" onClick={stop} aria-label="停止">✕</button>
-        <button className="md-write" onClick={() => { setDraft(d => d.trim() ? d : script); setWriterOpen(true); }}>写剧本</button>
+        <button className="md-write" onClick={() => { setDraft(localStorage.getItem(`lucid-draft-${seg.active.id}`) ?? script); setWriterOpen(true); }}>写剧本</button>
         <button className="md-chip" onClick={() => fileRef.current?.click()}>导入</button>
         <input ref={fileRef} type="file" accept=".jsonl,.json,.txt" hidden
           onChange={e => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ''; }} />
@@ -225,7 +232,7 @@ export default function MobileDirector() {
         <button className="md-play" onClick={() => void play()} aria-label={playing ? '暂停' : '播放'}>
           {playing ? '❚❚' : '▶'}
         </button>
-        <span className="md-time md-time-r">{steps.length} 条指令</span>
+        <span className="md-time md-time-r">{seg.active.name} · {steps.length} 条</span>
       </div>
       {notice && <div className="md-notice" role="status">{notice}</div>}
 
@@ -234,7 +241,7 @@ export default function MobileDirector() {
         <div className="md-track" style={{ width: Math.max(320, (totalMs / 1000) * PX_PER_SEC + 80) }}>
           {steps.length === 0 && <div className="md-empty">点上方「写剧本」粘贴剧本，这里一行一条指令排成时间线</div>}
           {steps.map((s, i) => (
-            <button key={s.lineNo} className={`md-block md-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 ? ' now' : ''}`}
+            <button key={s.lineNo} className={`md-block md-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 + prefixLines ? ' now' : ''}`}
               style={{ left: (s.startMs / 1000) * PX_PER_SEC + 40, width: Math.max(MIN_BLOCK, (s.ms / 1000) * PX_PER_SEC - 3) }}
               onClick={() => void seekStep(i)} title={`${s.op} ${(s.ms / 1000).toFixed(1)}s · 点击定位到此处`}>
               <span>{s.op}</span>
@@ -247,7 +254,9 @@ export default function MobileDirector() {
       <section className="md-panel">
         {tab === 'shots' && (
           <div className="md-list">
-            {groups.length === 0 && <p>剧本里用 // ===== 1-01 标题 ===== 注释划分分镜</p>}
+            <SegmentList api={seg} />
+            <p className="md-dim">本段分镜（点定位）：</p>
+            {groups.length === 0 && <p className="md-dim">剧本里用 // ===== 1-01 标题 ===== 注释划分分镜</p>}
             {groups.map((g, i) => (
               <button key={i} className="md-row" onClick={() => jumpToStep(g.firstStep)}>{g.name}</button>
             ))}
@@ -280,14 +289,14 @@ export default function MobileDirector() {
         {tab === 'assets' && <AssetLibrary onNotice={setNotice} />}
         {tab === 'export' && (
           <div className="md-list">
-            <button className="md-row" onClick={exportJsonl}>导出剧本 JSONL</button>
+            <button className="md-row" onClick={exportJsonl}>导出整集 JSONL（{seg.segments.length} 段拼接）</button>
             <p className="md-dim">导出 MP4（{resolution} 逐帧渲染）在电脑版导演台做，手机算力不够。手机改完剧本导出 JSONL，电脑导入接着排。</p>
           </div>
         )}
       </section>
 
       <nav className="md-tabs">
-        {([['shots', '分镜'], ['steps', '指令'], ['subtitle', '字幕'], ['audio', '音效'], ['assets', '素材'], ['export', '导出']] as const).map(([k, label]) => (
+        {([['shots', '段落'], ['steps', '指令'], ['subtitle', '字幕'], ['audio', '音效'], ['assets', '素材'], ['export', '导出']] as const).map(([k, label]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>
         ))}
       </nav>
@@ -296,25 +305,30 @@ export default function MobileDirector() {
         <div className="md-writer" role="dialog" aria-label="写剧本">
           <header className="md-writer-top">
             <button className="md-icon" onClick={() => setWriterOpen(false)} aria-label="关闭">✕</button>
-            <strong>写剧本</strong>
+            <strong>写剧本 · {seg.active.name}</strong>
             <span className={draftCheck.errors.length ? 'md-bad' : 'md-good'}>
               {draft.trim() ? (draftCheck.errors.length ? `${draftCheck.errors.length} 处错误` : `校验通过 · ${draftCheck.steps.length} 条`) : '粘贴 JSONL，一行一条'}
             </span>
           </header>
-          <textarea className="md-writer-area" value={draft} autoFocus spellCheck={false}
-            autoCapitalize="off" autoComplete="off" autoCorrect="off" wrap="off"
-            placeholder={'把剧本粘贴到这里，一行一条指令\n// 注释行可以保留\n{"op":"wait","ms":1000}'}
-            onChange={e => setDraft(e.target.value)} />
+          <div className="md-writer-area-wrap">
+            <LineWriter value={draft} onChange={setDraft} autoFocus jump={jump}
+              errorLines={new Set(draftCheck.errors.map(e => e.line))}
+              placeholder={'这一段的剧本粘贴到这里，一行一条指令\n// 注释行可以保留\n{"op":"wait","ms":1000}'} />
+          </div>
           {draftCheck.errors.length > 0 && (
             <div className="md-writer-errors">
-              {draftCheck.errors.slice(0, 20).map((e, i) => <div key={i}><code>第{e.line}行</code>{e.message}</div>)}
+              {draftCheck.errors.slice(0, 20).map((e, i) => (
+                <button key={i} className="md-err-row" onClick={() => setJump({ line: e.line, nonce: Date.now() })}>
+                  <code>第{e.line}行</code>{e.message}
+                </button>
+              ))}
               {draftCheck.errors.length > 20 && <div>…还有 {draftCheck.errors.length - 20} 处</div>}
             </div>
           )}
           <footer className="md-writer-foot">
             <button className="md-chip" onClick={() => setDraft('')}>清空</button>
-            <button className="md-chip" onClick={() => void applyDraft(false)}>载入</button>
-            <button className="md-export" onClick={() => void applyDraft(true)}>载入并播放</button>
+            <button className="md-chip" onClick={() => void applyDraft(false)}>载入本段</button>
+            <button className="md-export" onClick={() => void applyDraft(true)}>载入并播放本段</button>
           </footer>
         </div>
       )}

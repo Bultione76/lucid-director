@@ -5,6 +5,7 @@ import { declaredStepDuration } from '../stages/win7/director/timing';
 import { parseDirectorScript, normalizeToJsonl } from '../stages/win7/director/parser';
 import { SOUND_URLS } from '../stages/win7/director/soundCatalog';
 import AssetLibrary from '../AssetLibrary';
+import { useSegments, SegmentList, LineWriter } from '../segments';
 import { missingLocalAssetRefs, inlineLocalAssetRefs } from '../localAssets';
 import './desktop.css';
 
@@ -26,8 +27,7 @@ interface StepLine {
 
 const STAGE_W = 1280;
 const STAGE_H = 720;
-const SCRIPT_KEY = 'lucid-mobile-script';
-const DRAFT_KEY = 'lucid-mobile-draft';
+const draftKey = (segmentId: string) => `lucid-draft-${segmentId}`;
 
 function parseScript(text: string) {
   const steps: StepLine[] = [];
@@ -91,14 +91,17 @@ const SOUND_GROUPS: { name: string; ids: string[] }[] = [
 ];
 
 export default function DesktopDirector() {
-  const [script, setScript] = useState(() => localStorage.getItem(SCRIPT_KEY) ?? '');
+  const seg = useSegments();
+  const script = seg.active.script;
+  const setScript = seg.updateActiveScript;
   const [selected, setSelected] = useState(-1);
   const [rightTab, setRightTab] = useState<'params' | 'audio' | 'assets'>('params');
   const [progress, setProgress] = useState<StageProgress | null>(null);
   const [notice, setNotice] = useState('');
   const [missingAssets, setMissingAssets] = useState<string[]>([]);
   const [writerOpen, setWriterOpen] = useState(false);
-  const [draft, setDraft] = useState(() => localStorage.getItem(DRAFT_KEY) ?? '');
+  const [draft, setDraft] = useState('');
+  const [jump, setJump] = useState<{ line: number; nonce: number } | null>(null);
   const [pxPerSec, setPxPerSec] = useState(28);
   const [exporting, setExporting] = useState<number | null>(null);
   const [resolution, setResolution] = useState<'1080p' | '1440p'>('1080p');
@@ -116,6 +119,11 @@ export default function DesktopDirector() {
   const [stageScale, setStageScale] = useState(0.6);
 
   const { steps, groups, totalMs } = useMemo(() => parseScript(script), [script]);
+  // 当前段开头状态 = 前面段落结尾（断开时为冻结版），播放时倍速预跑，只读
+  const prefixMs = useMemo(() => parseScript(seg.prefixScript).totalMs, [seg.prefixScript]);
+  const prefixLines = seg.prefixScript ? seg.prefixScript.split('\n').length : 0;
+  const combinedScript = seg.prefixScript ? `${seg.prefixScript}\n${script}` : script;
+  const wholeMs = useMemo(() => parseScript(seg.wholeScript).totalMs, [seg.wholeScript]);
   const playing = progress?.status === 'playing';
   // 引擎不报 elapsedMs：用当前指令行推算 + 本地时钟插值
   const [tick, setTick] = useState(0);
@@ -125,7 +133,7 @@ export default function DesktopDirector() {
     return () => clearInterval(t);
   }, [playing]);
   const lineStartRef = useRef<{ line: number; at: number }>({ line: -1, at: 0 });
-  const curStep = progress ? steps.find(s => s.lineNo + 1 === progress.line) : undefined;
+  const curStep = progress ? steps.find(s => s.lineNo + 1 + prefixLines === progress.line) : undefined;
   if (progress && lineStartRef.current.line !== progress.line) lineStartRef.current = { line: progress.line, at: Date.now() };
   void tick;
   const elapsed = progress?.elapsedMs ?? (curStep
@@ -158,8 +166,8 @@ export default function DesktopDirector() {
     return () => clearTimeout(t);
   }, [notice]);
 
-  useEffect(() => { localStorage.setItem(SCRIPT_KEY, script); }, [script]);
-  useEffect(() => { localStorage.setItem(DRAFT_KEY, draft); }, [draft]);
+  useEffect(() => { if (writerOpen) localStorage.setItem(draftKey(seg.active.id), draft); }, [draft, writerOpen, seg.active.id]);
+  useEffect(() => { setSelected(-1); }, [seg.active.id]);
 
   useEffect(() => {
     const ready = (e: MessageEvent) => {
@@ -207,7 +215,7 @@ export default function DesktopDirector() {
     const step = steps[i];
     if (!step || !script.trim()) return;
     if (playing) apiRef.current?.stop();
-    void runScript(script, step.startMs, !andPlay);
+    void runScript(combinedScript, prefixMs + step.startMs, !andPlay);
   };
 
   const play = () => {
@@ -215,8 +223,15 @@ export default function DesktopDirector() {
     if (!api) { setNotice('舞台还没加载好，稍等'); return; }
     if (playing) { api.pause(); return; }
     if (progress?.status === 'paused') { api.resume(); return; }
-    if (!script.trim()) { setNotice('先点「写剧本」粘贴剧本'); return; }
-    void runScript(script);
+    if (!script.trim()) { setNotice('先点「写剧本」给这一段粘贴剧本'); return; }
+    // 从当前段开头播：前面段落倍速预跑摆好开头状态
+    void runScript(combinedScript, prefixMs);
+  };
+
+  const playWhole = () => {
+    if (!seg.wholeScript.trim()) { setNotice('还没有剧本'); return; }
+    if (playing) apiRef.current?.stop();
+    void runScript(seg.wholeScript);
   };
 
   const stop = () => { apiRef.current?.stop(); setProgress(null); };
@@ -225,7 +240,7 @@ export default function DesktopDirector() {
     const text = await f.text();
     setScript(normalizeToJsonl(text) ?? text);
     setSelected(-1);
-    setNotice('已导入剧本');
+    setNotice(`已导入到「${seg.active.name}」`);
   };
 
   const applyDraft = (andPlay: boolean) => {
@@ -235,13 +250,13 @@ export default function DesktopDirector() {
     const text = normalizeToJsonl(draft) ?? draft.replace(/\r\n/g, '\n');
     setDraft(text);
     setScript(text); setSelected(-1); setWriterOpen(false);
-    setNotice(`已载入 ${r.steps.length} 条指令`);
-    if (andPlay) void runScript(text);
+    setNotice(`已载入 ${r.steps.length} 条指令到「${seg.active.name}」${seg.segments.length > 1 && seg.activeIndex < seg.segments.length - 1 ? '，后面段落已断开' : ''}`);
+    if (andPlay) void runScript(seg.prefixScript ? `${seg.prefixScript}\n${text}` : text, prefixMs);
   };
 
   const exportJsonl = () => {
-    if (!script.trim()) { setNotice('还没有剧本：先点「写剧本」粘贴，或「导入」剧本文件，再导出'); return; }
-    const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
+    if (!seg.wholeScript.trim()) { setNotice('还没有剧本：先点「写剧本」粘贴，或「导入」剧本文件，再导出'); return; }
+    const blob = new Blob([seg.wholeScript], { type: 'text/plain;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = '剧本.jsonl';
@@ -249,7 +264,7 @@ export default function DesktopDirector() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    setNotice(`已导出 剧本.jsonl（${steps.length} 条指令），看浏览器下载栏`);
+    setNotice(`已导出整集 剧本.jsonl（${seg.segments.length} 段拼接${seg.disconnectedCount ? `，注意 ${seg.disconnectedCount} 段已断开` : ''}），看浏览器下载栏`);
   };
 
   // MP4 逐帧导出依赖的浏览器能力，逐项查清缺哪项，提示才说得明白
@@ -267,8 +282,9 @@ export default function DesktopDirector() {
   const exportMp4 = async () => {
     if (exporting !== null && exporting >= 0) { exportAbort.current?.abort(); return; }
     if (exporting !== null) return;
-    if (!script.trim()) { setNotice('还没有剧本：先点「写剧本」粘贴，或「导入」剧本文件，再导出 MP4'); return; }
-    const missingRefs = missingLocalAssetRefs(script);
+    if (!seg.wholeScript.trim()) { setNotice('还没有剧本：先点「写剧本」粘贴，或「导入」剧本文件，再导出 MP4'); return; }
+    if (seg.disconnectedCount) setNotice(`注意：${seg.disconnectedCount} 段已断开，导出按段落现状拼接，开头状态可能对不上`);
+    const missingRefs = missingLocalAssetRefs(seg.wholeScript);
     if (missingRefs.length) {
       setMissingAssets(missingRefs);
       setNotice(`导出不了：剧本引用了还没导入的素材「${missingRefs.join('」「')}」。点这条提示去「素材」导入，名字改成和引用一样再导出`);
@@ -290,7 +306,7 @@ export default function DesktopDirector() {
       setExporting(0);
       setNotice('开始逐帧导出，别关这个页面…');
       const result = await renderBrowserMp4(
-        { preset: '16:9', resolution, stageScale: 'large', quality: 'high', stageBinding: stageBinding('win7'), script: inlineLocalAssetRefs(script), baseUrl: null, title: '入戏导演台' },
+        { preset: '16:9', resolution, stageScale: 'large', quality: 'high', stageBinding: stageBinding('win7'), script: inlineLocalAssetRefs(seg.wholeScript), baseUrl: null, title: '入戏导演台' },
         [], handle, controller.signal, frames => setExporting(frames),
       );
       setNotice(`MP4 已保存 · ${result.seconds.toFixed(1)} 秒`);
@@ -373,9 +389,9 @@ export default function DesktopDirector() {
       )}
       <header className="dd-top">
         <strong className="dd-logo">入戏导演台</strong>
-        <span className="dd-dim">{steps.length} 条指令 · {fmt(totalMs)}</span>
+        <span className="dd-dim">{seg.active.name} · {steps.length} 条 · {fmt(totalMs)}（整集 {seg.segments.length} 段 · {fmt(wholeMs)}）</span>
         <span className="dd-spacer" />
-        <button className="dd-write" onClick={() => { setDraft(d => d.trim() ? d : script); setWriterOpen(true); }}>写剧本</button>
+        <button className="dd-write" onClick={() => { setDraft(localStorage.getItem(draftKey(seg.active.id)) ?? script); setWriterOpen(true); }}>写剧本</button>
         <button className="dd-chip" onClick={() => fileRef.current?.click()}>导入</button>
         <input ref={fileRef} type="file" accept=".jsonl,.json,.txt" hidden
           onChange={e => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ''; }} />
@@ -390,7 +406,10 @@ export default function DesktopDirector() {
 
       <div className="dd-main">
         <aside className="dd-shots">
-          <h3>分镜</h3>
+          <h3>段落</h3>
+          <SegmentList api={seg} />
+          <button className="dd-chip dd-play-whole" onClick={playWhole}>▶ 播放整集</button>
+          <h3 className="dd-shots-h">本段分镜</h3>
           {groups.length === 0 && <p className="dd-dim">剧本里用 // ===== 1-01 标题 ===== 注释划分分镜</p>}
           {groups.map((g, i) => (
             <button key={i} className={`dd-shot${sel && sel.group === g.name ? ' on' : ''}`} onClick={() => jumpToStep(g.firstStep)}>
@@ -429,7 +448,7 @@ export default function DesktopDirector() {
               {steps.length === 0 && <div className="dd-empty">点上方「写剧本」粘贴剧本，这里一行一条指令排成时间线</div>}
               {steps.map((s, i) => (
                 <button key={s.lineNo} draggable
-                  className={`dd-block dd-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 ? ' now' : ''}`}
+                  className={`dd-block dd-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 + prefixLines ? ' now' : ''}`}
                   style={{ left: blockX[i], width: blockW[i] }}
                   onClick={() => seekStep(i)}
                   onDragStart={e => e.dataTransfer.setData('text/plain', String(i))}
@@ -547,26 +566,31 @@ export default function DesktopDirector() {
         <div className="dd-writer-backdrop" role="dialog" aria-label="写剧本">
           <div className="dd-writer">
             <header>
-              <strong>写剧本</strong>
+              <strong>写剧本 · {seg.active.name}</strong>
+              <span className="dd-dim">{seg.activeIndex === 0 ? '开头：桌面初始状态' : seg.active.linked ? '开头承接上一段结尾，只读' : '已断开，开头冻结'}</span>
               <span className={draftCheck.errors.length ? 'dd-bad' : 'dd-good'}>
                 {draft.trim() ? (draftCheck.errors.length ? `${draftCheck.errors.length} 处错误` : `校验通过 · ${draftCheck.steps.length} 条`) : '粘贴 JSONL，一行一条'}
               </span>
               <span className="dd-spacer" />
               <button className="dd-chip" onClick={() => setWriterOpen(false)}>关闭</button>
             </header>
-            <textarea value={draft} autoFocus spellCheck={false} wrap="off"
-              placeholder={'把剧本粘贴到这里，一行一条指令\n// 注释行可以保留\n{"op":"wait","ms":1000}'}
-              onChange={e => setDraft(e.target.value)} />
+            <LineWriter value={draft} onChange={setDraft} autoFocus jump={jump}
+              errorLines={new Set(draftCheck.errors.map(e => e.line))}
+              placeholder={'这一段的剧本粘贴到这里，一行一条指令\n// 注释行可以保留\n{"op":"wait","ms":1000}'} />
             {draftCheck.errors.length > 0 && (
               <div className="dd-writer-errors">
-                {draftCheck.errors.slice(0, 20).map((e, i) => <div key={i}><code>第{e.line}行</code>{e.message}</div>)}
+                {draftCheck.errors.slice(0, 20).map((e, i) => (
+                  <button key={i} className="dd-err-row" onClick={() => setJump({ line: e.line, nonce: Date.now() })}>
+                    <code>第{e.line}行</code>{e.message}
+                  </button>
+                ))}
                 {draftCheck.errors.length > 20 && <div>…还有 {draftCheck.errors.length - 20} 处</div>}
               </div>
             )}
             <footer>
               <button className="dd-chip" onClick={() => setDraft('')}>清空</button>
-              <button className="dd-chip" onClick={() => applyDraft(false)}>载入</button>
-              <button className="dd-export" onClick={() => applyDraft(true)}>载入并播放</button>
+              <button className="dd-chip" onClick={() => applyDraft(false)}>载入本段</button>
+              <button className="dd-export" onClick={() => applyDraft(true)}>载入并播放本段</button>
             </footer>
           </div>
         </div>

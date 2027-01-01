@@ -95,3 +95,9 @@
 .dd-good { color: #7ee2a8; } .dd-bad { color: #ff8589; }
 .dd-writer-errors { max-height: 110px; overflow-y: auto; color: #ff8589; font-size: 12px; line-height: 1.7; }
 .dd-writer-errors code { color: #ffb224; margin-right: 8px; }
+.dd-shots { width: 248px; }
+.dd-play-whole { width: 100%; margin: 8px 0 4px; }
+.dd-shots-h { margin-top: 16px !important; }
+.dd-err-row { display: block; width: 100%; text-align: left; background: none; border: 0; color: inherit;
+  font: inherit; cursor: pointer; padding: 1px 0; }
+.dd-err-row:hover { text-decoration: underline; }
