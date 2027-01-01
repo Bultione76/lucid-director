@@ -87,6 +87,7 @@ import {
 } from './components/claude/ClaudeWindow';
 import { cameraWithFade, DirectorEngine } from './director/DirectorEngine';
 import { parseDirectorScript } from './director/parser';
+import { declaredStepDuration } from './director/timing';
 import { SAMPLE_STORIES } from './director/sampleStories';
 import { loadStoryProject } from '../../director/storyLoader';
 import { startStageCheckFrame } from '../../director/stageCheckFrame';
@@ -2454,10 +2455,11 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
         setDirectorStatus(status);
         publish({ status });
       },
-      onStepChange: (stepIndex, totalSteps, line) => publish({ stepIndex, totalSteps, line }),
+      onStepChange: (stepIndex, totalSteps, line, logicalMs) => publish({ stepIndex, totalSteps, line, elapsedMs: logicalMs }),
       onLog: (message) => publish({ logs: [...progress.logs.slice(-49), { line: progress.line, message }] }),
     });
 
+    let lastRunScript = '';
     const api: DirectorStageApi = {
       stageId: win7.id, engineVersion: win7.engineVersion, capabilityVersion: win7.capabilityVersion,
       prepareRecording: async (script) => {
@@ -2471,15 +2473,36 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
         await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       },
       run: async (script, options) => {
+        // 同一剧本往后定位：增量倍速，不从头重建（剧本改过则字符串不同，走全量）
+        if (engine.getStatus() === 'paused' && script === lastRunScript && options?.startMs !== undefined) {
+          const { steps: contSteps } = parseDirectorScript(script);
+          let acc = 0; let startStep = contSteps.length;
+          for (let i = 0; i < contSteps.length; i++) {
+            if (acc >= options.startMs) { startStep = i; break; }
+            acc += Math.max(0, declaredStepDuration(contSteps[i].step as unknown as Record<string, unknown>).ms || 0);
+          }
+          if (engine.seekContinue(startStep, options.startPaused ?? false)) return { status: 'stopped' };
+        }
         if (engine.getStatus() !== 'idle') return { status: 'failed', line: 0, message: '已有剧本在回放' };
         const { steps, errors } = parseDirectorScript(script);
         if (errors.length > 0) return { status: 'failed', ...errors[0] };
         const throughLine = options?.throughLine;
         const runSteps = throughLine === undefined ? steps : steps.filter(({ line }) => line <= throughLine);
         if (runSteps.length === 0) return { status: 'failed', line: 0, message: '剧本没有可运行的步骤' };
+        lastRunScript = script;
         engine.setStoryBaseUrl(options?.baseUrl ?? null);
         publish({ ...INITIAL_STAGE_PROGRESS, totalSteps: runSteps.length });
-        const result = await engine.play(runSteps, checkMode && options?.validate === true, options?.evidence);
+        // startMs 定位：换算成指令序号，之前的指令倍速瞬间执行落状态
+        let startStep = 0;
+        if (options?.startMs) {
+          let acc = 0;
+          startStep = runSteps.length;
+          for (let i = 0; i < runSteps.length; i++) {
+            if (acc >= options.startMs) { startStep = i; break; }
+            acc += Math.max(0, declaredStepDuration(runSteps[i].step as unknown as Record<string, unknown>).ms || 0);
+          }
+        }
+        const result = await engine.play(runSteps, checkMode && options?.validate === true, options?.evidence, { startStep, startPaused: options?.startPaused });
         if (replayMode) soundEngine.stopCustomUrl();
         return result;
       },

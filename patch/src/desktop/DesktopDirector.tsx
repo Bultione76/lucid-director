@@ -191,14 +191,23 @@ export default function DesktopDirector() {
     if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 120) el.scrollLeft = Math.max(0, x - 80);
   }, [elapsed, playing, playheadX]);
 
-  const runScript = async (text: string, startMs?: number) => {
+  const runScript = async (text: string, startMs?: number, startPaused?: boolean) => {
     // 舞台 iframe 可能还在加载，等它就绪再播（最多 15 秒）
     for (let i = 0; i < 75 && !apiRef.current; i++) await new Promise(r => setTimeout(r, 200));
     const api = apiRef.current;
     if (!api) { setNotice('舞台加载超时，刷新页面再试'); return; }
     setNotice('');
-    const r = await api.run(text, startMs ? { startMs } : undefined);
+    const r = await api.run(text, startMs || startPaused ? { startMs, startPaused } : undefined);
     if (r.status === 'failed') setNotice(`第 ${r.line} 行出错：${r.message}`);
+  };
+
+  // 点指令块：倍速预跑到这块前面，舞台瞬间显示那一刻的状态，停在这里待播
+  const seekStep = (i: number, andPlay = false) => {
+    setSelected(i);
+    const step = steps[i];
+    if (!step || !script.trim()) return;
+    if (playing) apiRef.current?.stop();
+    void runScript(script, step.startMs, !andPlay);
   };
 
   const play = () => {
@@ -328,9 +337,9 @@ export default function DesktopDirector() {
   };
 
   const jumpToStep = (i: number) => {
-    setSelected(i);
     const el = trackRef.current;
     if (el && steps[i]) el.scrollLeft = Math.max(0, blockX[i] - 60);
+    seekStep(i);
   };
 
   const previewSound = (id: string) => {
@@ -422,11 +431,11 @@ export default function DesktopDirector() {
                 <button key={s.lineNo} draggable
                   className={`dd-block dd-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 ? ' now' : ''}`}
                   style={{ left: blockX[i], width: blockW[i] }}
-                  onClick={() => setSelected(i)}
+                  onClick={() => seekStep(i)}
                   onDragStart={e => e.dataTransfer.setData('text/plain', String(i))}
                   onDragOver={e => e.preventDefault()}
                   onDrop={e => { e.preventDefault(); moveStep(Number(e.dataTransfer.getData('text/plain')), i); }}
-                  title={`${s.op} ${(s.ms / 1000).toFixed(1)}s · 拖动排序`}>
+                  title={`${s.op} ${(s.ms / 1000).toFixed(1)}s · 点击定位到此处 · 拖动排序`}>
                   <span>{s.op}</span>
                   {s.ms > 0 && <small>{(s.ms / 1000).toFixed(1)}s</small>}
                 </button>
@@ -475,7 +484,7 @@ export default function DesktopDirector() {
                   </label>
                 ))}
                 <div className="dd-row-btns">
-                  <button className="dd-chip" onClick={() => void runScript(script, sel.startMs)}>从此处播放</button>
+                  <button className="dd-chip" onClick={() => seekStep(selected, true)}>从此处播放</button>
                   <button className="dd-chip" onClick={() => insertLineAfter(sel.lineNo, sel.raw)}>复制一条</button>
                   <button className="dd-chip dd-danger" onClick={() => deleteStep(sel)}>删除</button>
                 </div>

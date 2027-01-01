@@ -176,10 +176,22 @@ export default function MobileDirector() {
     setScript(lines.join('\n'));
   };
 
-  const jumpToStep = (i: number) => {
+  // 点指令块：倍速预跑到这块前面，舞台瞬间显示那一刻的状态，停在这里待播
+  const seekStep = async (i: number, andPlay = false) => {
     setSelected(i);
+    const step = steps[i];
+    const api = apiRef.current;
+    if (!step || !api || !script.trim()) return;
+    if (playing) api.stop();
+    setNotice('');
+    const r = await api.run(script, { startMs: step.startMs, startPaused: !andPlay });
+    if (r.status === 'failed') setNotice(`第 ${r.line} 行出错：${r.message}`);
+  };
+
+  const jumpToStep = (i: number) => {
     const el = trackRef.current;
     if (el && steps[i]) el.scrollLeft = (steps[i].startMs / 1000) * PX_PER_SEC;
+    void seekStep(i);
   };
 
   const sel = selected >= 0 ? steps[selected] : undefined;
@@ -224,7 +236,7 @@ export default function MobileDirector() {
           {steps.map((s, i) => (
             <button key={s.lineNo} className={`md-block md-${opClass(s.op)}${i === selected ? ' sel' : ''}${progress && progress.line === s.lineNo + 1 ? ' now' : ''}`}
               style={{ left: (s.startMs / 1000) * PX_PER_SEC + 40, width: Math.max(MIN_BLOCK, (s.ms / 1000) * PX_PER_SEC - 3) }}
-              onClick={() => jumpToStep(i)} title={`${s.op} ${(s.ms / 1000).toFixed(1)}s`}>
+              onClick={() => void seekStep(i)} title={`${s.op} ${(s.ms / 1000).toFixed(1)}s · 点击定位到此处`}>
               <span>{s.op}</span>
               {s.ms > 0 && <small>{(s.ms / 1000).toFixed(1)}s</small>}
             </button>
@@ -259,6 +271,7 @@ export default function MobileDirector() {
                 </label>
               ))}
               {typeof sel.obj?.text === 'string' && <p className="md-text">{String(sel.obj.text)}</p>}
+              <button className="md-chip" onClick={() => void seekStep(selected, true)}>从此处播放</button>
             </div>
           ) : <p className="md-dim md-pad">点时间线上的指令块，在这里改停顿、打字速度等数字</p>
         )}

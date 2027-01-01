@@ -43,7 +43,7 @@ export interface DirectorEngineCallbacks {
   setSubtitle: (updater: (prev: SubtitleState) => SubtitleState) => void;
   setIme: (updater: (prev: SogouImeState) => SogouImeState) => void;
   onStatusChange: (status: DirectorStatus) => void;
-  onStepChange: (index: number, total: number, line: number) => void;
+  onStepChange: (index: number, total: number, line: number, logicalMs?: number) => void;
   onLog?: (msg: string) => void;
 }
 
@@ -94,6 +94,14 @@ export class DirectorEngine {
   }
   private storyBaseUrl: string | null = null;
   private validating = false;
+  // 倍速定位：startMs 之前的指令瞬间执行（跳过停顿/打字/推镜动画，只落状态）
+  private instant = false;
+  private seekTargetStep = 0;
+  private seekStartPaused = false;
+  private pausedAtSeek = false;
+  private currentStepIndex = -1;
+  private mutedWanted = false;
+  private subtitleExpiryMs = -1;
   private logicalTimeMs = 0;
   private evidenceBytes = 0;
   private evidence: StageEvidence | undefined;
@@ -129,7 +137,13 @@ export class DirectorEngine {
 
   constructor(bridge: DirectorBridge, callbacks: DirectorEngineCallbacks) {
     this.bridge = bridge;
-    this.cb = callbacks;
+    this.cb = {
+      ...callbacks,
+      setCamera: (updater) => callbacks.setCamera((prev) => {
+        const next = updater(prev);
+        return this.instant && next.durationMs ? { ...next, durationMs: 0 } : next;
+      }),
+    };
     this.videos = new StageVideo(callbacks.getStageEl);
   }
 
@@ -166,6 +180,9 @@ export class DirectorEngine {
 
   public stop() {
     this.editTarget = null;
+    this.instant = false;
+    this.currentStepIndex = -1;
+    this.mutedWanted = false;
     soundEngine.setSceneMuted(false);
     this.mediaAbort.abort(new Error('__DIRECTOR_ABORT__'));
     this.videos.stop();
@@ -219,7 +236,19 @@ export class DirectorEngine {
     }
   }
 
-  public async play(steps: ParsedDirectorStep[], validate = false, capture?: EvidenceRunInput): Promise<DirectorRunResult> {
+  // 增量定位：已停在某块时往后点，只倍速跑差的几步，不从头重建状态
+  public seekContinue(startStep: number, startPaused: boolean): boolean {
+    if (this.status !== 'paused' || this.currentStepIndex < 0 || startStep < this.currentStepIndex) return false;
+    this.seekTargetStep = startStep;
+    this.seekStartPaused = startPaused;
+    this.pausedAtSeek = false;
+    this.instant = startStep > this.currentStepIndex;
+    if (this.instant) soundEngine.setSceneMuted(true);
+    this.resume();
+    return true;
+  }
+
+  public async play(steps: ParsedDirectorStep[], validate = false, capture?: EvidenceRunInput, seek?: { startStep?: number; startPaused?: boolean }): Promise<DirectorRunResult> {
     this.editTarget = null;
     this.mediaAbort.abort(new Error('__DIRECTOR_ABORT__'));
     this.mediaAbort = new AbortController();
@@ -230,6 +259,13 @@ export class DirectorEngine {
     const myRun = this.runId;
     this.validating = validate;
     this.logicalTimeMs = 0;
+    this.mutedWanted = false;
+    this.subtitleExpiryMs = -1;
+    this.seekTargetStep = Math.max(0, seek?.startStep ?? 0);
+    this.seekStartPaused = seek?.startPaused ?? false;
+    this.pausedAtSeek = false;
+    this.instant = this.seekTargetStep > 0;
+    if (this.instant) soundEngine.setSceneMuted(true);
     this.evidenceBytes = 0;
     soundEngine.stopCustomUrl();
     this.evidence = capture ? { version: STAGE_EVIDENCE_VERSION, stageId: win7.id, engineVersion: win7.engineVersion, capabilityVersion: win7.capabilityVersion, sourceHash: capture.sourceHash,
@@ -244,10 +280,26 @@ export class DirectorEngine {
     let result: DirectorRunResult = { status: 'completed' };
     try {
       for (let i = 0; i < steps.length; i++) {
+        if (this.instant && i >= this.seekTargetStep) {
+          // 倍速段结束：恢复声音，字幕按逻辑时间判过期
+          this.instant = false;
+          soundEngine.setSceneMuted(this.mutedWanted);
+          if (this.subtitleExpiryMs >= 0 && this.logicalTimeMs >= this.subtitleExpiryMs) {
+            this.subtitle(() => ({ ...INITIAL_SUBTITLE_STATE }));
+            this.subtitleExpiryMs = -1;
+          } else if (this.subtitleExpiryMs > this.logicalTimeMs) {
+            if (this.subtitleTimer) window.clearTimeout(this.subtitleTimer);
+            this.subtitleTimer = window.setTimeout(() => {
+              this.subtitle(() => ({ ...INITIAL_SUBTITLE_STATE }));
+            }, this.subtitleExpiryMs - this.logicalTimeMs);
+          }
+          if (this.seekStartPaused && !this.pausedAtSeek) { this.pausedAtSeek = true; this.pause(); }
+        }
         await this.checkPauseAndAbort(myRun);
         const item = steps[i];
         line = item.line;
-        this.cb.onStepChange(i, steps.length, item.line);
+        this.currentStepIndex = i;
+        this.cb.onStepChange(i, steps.length, item.line, this.logicalTimeMs);
         this.cb.onLog?.(`[L${item.line}] ${item.step.op}`);
         const beforeCamera = this.evidenceCamera();
         const beforeText = this.evidence ? this.visibleText() : [];
@@ -258,6 +310,13 @@ export class DirectorEngine {
         const startMs = this.logicalTimeMs;
         this.currentAudioEvents = [];
         await this.executeStep(item.step, myRun);
+        if (this.instant) {
+          // 只在下条指令要查 DOM 锚点时让一帧给 React 提交，其余批量跑
+          const nextOp = steps[i + 1]?.step.op ?? '';
+          if (/^(camera\.(focus|fit|macro|creep)|cursor\.|type$|scroll$|key$)/.test(nextOp)) {
+            await new Promise<void>((r) => requestAnimationFrame(() => r()));
+          }
+        }
         if (item.step.op.startsWith('camera.')) this.runtimeObserver?.motion(beforeCamera, this.evidenceCamera(), runtimeStart);
         const duration = declaredStepDuration(item.step as unknown as Record<string, unknown>);
         this.logicalTimeMs += Math.max(0, Math.round(duration.ms));
@@ -293,6 +352,7 @@ export class DirectorEngine {
         : { status: 'failed', line, message, ...(err instanceof StageCheckFailure && { diagnostic: err.diagnostic }) };
     }
 
+    if (this.instant && this.runId === myRun) { this.instant = false; soundEngine.setSceneMuted(this.mutedWanted); }
     if (this.runtimeObserver && this.evidence) { this.evidence.observation = this.runtimeObserver.finish(result.status === 'completed');
       this.evidence.limitations = this.evidence.limitations.filter(value => value !== 'audio_not_observed');
       this.evidence.limitations.push('speaker_output_not_measured'); this.runtimeObserver = undefined; }
@@ -316,13 +376,14 @@ export class DirectorEngine {
   private async checkPauseAndAbort(myRun: number) {
     this.videos.check();
     if (this.runId !== myRun) throw new Error('__DIRECTOR_ABORT__');
-    if (this.pausePromise) {
+    if (this.pausePromise && !this.instant) {
       await this.pausePromise;
       if (this.runId !== myRun) throw new Error('__DIRECTOR_ABORT__');
     }
   }
 
   private async sleep(ms: number, myRun: number): Promise<void> {
+    if (this.instant) { if (this.runId !== myRun) throw new Error('__DIRECTOR_ABORT__'); return; }
     if (ms <= 0) return;
     const chunk = 50;
     let remaining = this.validating ? Math.min(ms, 300) : ms;
@@ -375,6 +436,7 @@ export class DirectorEngine {
   }
 
   private async resolveTarget(target: string, myRun: number, timeoutMs = 3500): Promise<HTMLElement | null> {
+    if (this.instant) timeoutMs = Math.min(timeoutMs, 250);
     const start = performance.now();
     while (performance.now() - start < timeoutMs) {
       await this.checkPauseAndAbort(myRun);
@@ -383,7 +445,7 @@ export class DirectorEngine {
         const rect = el.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0 && (!this.validating || getComputedStyle(el).visibility === 'visible')) return el;
       }
-      await new Promise((r) => window.setTimeout(r, 60));
+      await new Promise((r) => this.instant ? requestAnimationFrame(() => r(undefined)) : window.setTimeout(r, 60));
     }
     this.missingAnchor(target);
     return this.findElementNow(target);
@@ -503,6 +565,11 @@ export class DirectorEngine {
     myRun: number,
     targetEl?: HTMLElement | null
   ): Promise<void> {
+    if (this.instant) {
+      if (this.runId !== myRun) throw new Error('__DIRECTOR_ABORT__');
+      this.cb.setCursor((p) => ({ ...p, visible: true, x: destX, y: destY, variant: this.detectCursorVariant(targetEl || null) }));
+      return;
+    }
     const cur = this.cb.getCursor();
     const startX = cur.visible ? cur.x : Math.round(window.innerWidth * 0.52);
     const startY = cur.visible ? cur.y : Math.round(window.innerHeight * 0.54);
@@ -1492,7 +1559,7 @@ export class DirectorEngine {
 
         try {
           // Screenlife V2 Psychological Acting: type inner-thought `draft` -> hesitate -> backspace all -> type final `text`!
-          if (this.validating) {
+          if (this.validating || this.instant) {
             appendChunk(step.text);
             await this.sleep(60, myRun);
           } else if (step.draft) {
@@ -1507,7 +1574,7 @@ export class DirectorEngine {
           }
 
           const useSogouIme = step.ime !== false && !isPasswordField && hasChinese(step.text);
-          if (!this.validating && step.text) {
+          if (!this.validating && !this.instant && step.text) {
             if (useSogouIme) {
               if (typo && typo.at >= 0 && typo.at <= chars.length) {
                 const before = chars.slice(0, typo.at).join('');
@@ -1800,6 +1867,11 @@ export class DirectorEngine {
         }
         const dur = Math.max(400, step.duration ?? defaultDuration[step.op]);
         const free = startScale > 2.6 || targetScale > 2.6;
+        if (this.instant) {
+          const end = this.computeClampedCamera(endCx, endCy, targetScale, free);
+          this.cb.setCamera((prev) => ({ ...prev, tx: end.tx, ty: end.ty, scale: end.scale, durationMs: 0, easing: 'linear' }));
+          return;
+        }
         const t0 = performance.now();
 
         const tick = () => {
@@ -1834,6 +1906,7 @@ export class DirectorEngine {
 
       case 'camera.shake': {
         this.cancelShake();
+        if (this.instant) return;
         const intensity = Math.max(1, Math.min(28, step.intensity ?? 8));
         const dur = Math.max(80, step.duration ?? defaultDuration[step.op]);
         const freq = step.frequency ?? 30;
@@ -2000,6 +2073,11 @@ export class DirectorEngine {
           position: step.position ?? 'bottom',
         }));
         const dur = step.duration ?? defaultDuration[step.op];
+        this.subtitleExpiryMs = dur > 0 ? this.logicalTimeMs + dur : -1;
+        if (this.instant) {
+          if (step.blocking) this.subtitle(() => ({ ...INITIAL_SUBTITLE_STATE }));
+          return;
+        }
         if (step.blocking) {
           await this.sleep(dur, myRun);
           this.subtitle(() => ({ ...INITIAL_SUBTITLE_STATE }));
@@ -2017,6 +2095,7 @@ export class DirectorEngine {
       }
 
       case 'audio.sfx': {
+        if (this.instant) return;
         this.currentAudioEvents.push({ action: 'builtin', sourceRef: step.sound, mode: this.validating ? 'validation_silent' : 'audible' });
         soundEngine.withEvidenceTrigger(this.runtimeObserver?.trigger(step.triggerEventId) ?? null, () => {
         switch (step.sound) {
@@ -2037,6 +2116,7 @@ export class DirectorEngine {
       }
 
       case 'audio.play': {
+        if (this.instant) return;
         const url = this.resolveAsset(step.src);
         if (url) {
           this.currentAudioEvents.push({ action: 'play', sourceRef: url, mode: this.validating ? 'validation_silent' : 'audible' });
@@ -2057,7 +2137,7 @@ export class DirectorEngine {
         return;
       }
 
-      case 'audio.silence': { soundEngine.setSceneMuted(step.muted); return; }
+      case 'audio.silence': { this.mutedWanted = step.muted; soundEngine.setSceneMuted(this.instant || step.muted); return; }
       case 'audio.volume': {
         soundEngine.setTrackVolume(step.id, step.volume, this.validating ? 0 : step.duration ?? defaultDuration[step.op]);
         if (step.duration) await this.sleep(step.duration, myRun);
@@ -2215,7 +2295,7 @@ export class DirectorEngine {
 
         targetTop = Math.max(0, Math.min(maxScroll, Math.round(targetTop)));
         const startTop = container.scrollTop;
-        const duration = this.validating ? 0 : (step.duration ?? defaultDuration.scroll);
+        const duration = this.validating || this.instant ? 0 : (step.duration ?? defaultDuration.scroll);
         if (duration <= 0 || Math.abs(targetTop - startTop) < 1) {
           container.scrollTop = targetTop;
           container.dispatchEvent(new Event('scroll', { bubbles: false }));
@@ -2307,7 +2387,7 @@ export class DirectorEngine {
       case 'video.play': {
         const src = this.resolveAsset(step.src);
         if (!src) throw new Error('找不到视频素材引用');
-        await this.videos.play(step, src, this.validating, this.mediaAbort.signal);
+        await this.videos.play(step, src, this.validating || this.instant, this.mediaAbort.signal);
         return;
       }
       case 'video.stop': {
@@ -2337,6 +2417,7 @@ export class DirectorEngine {
       }
       case 'claude.user': {
         this.bridge.claudeOpen();
+        if (this.instant) { this.bridge.claudeSendUser(step.text); return; }
         const cps = Math.max(1, step.cps ?? 7);
         // 中文走搜狗拼音表演：逐字母出候选框，空格上屏（与 type 指令同一套节奏）
         const letterDelay = Math.max(42, Math.min(115, Math.round((1000 / cps) * 0.36)));
@@ -2398,6 +2479,7 @@ export class DirectorEngine {
       case 'claude.reply': {
         this.bridge.claudeOpen();
         this.bridge.claudeSetStatus(null);
+        if (this.instant) { this.bridge.claudeStreamReply(step.text, true); return; }
         const chars = Array.from(step.text);
         const cps = Math.max(1, step.cps ?? 16);
         let shown = '';
