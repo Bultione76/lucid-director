@@ -3,8 +3,7 @@
 
 .claude-win {
   position: absolute;
-  /* 抖音横屏右侧头像/点赞栏会遮右边缘约 12%，窗右缘留出 13% 安全区 */
-  right: 13%;
+  right: 3.5%;
   top: 5%;
   width: 373px;
   max-width: 41%;
@@ -141,7 +140,7 @@
 
 .claude-notify {
   position: absolute;
-  right: 170px;
+  right: 18px;
   bottom: 52px;
   width: 300px;
   background: rgba(38, 36, 33, 0.92);
@@ -167,7 +166,7 @@
 
 .os-countdown {
   position: absolute;
-  right: 170px;
+  right: 16px;
   top: 14px;
   z-index: 8500;
   display: flex;
