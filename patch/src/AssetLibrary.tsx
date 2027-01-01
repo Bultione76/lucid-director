@@ -7,7 +7,7 @@ import {
  * 本地素材库面板（电脑版/手机版共用）。
  * 图片只存本机浏览器，不上传；剧本里用 asset:素材名 引用。
  */
-export default function AssetLibrary({ onNotice }: { onNotice?: (msg: string) => void }) {
+export default function AssetLibrary({ onNotice, missing = [] }: { onNotice?: (msg: string) => void; missing?: string[] }) {
   const [assets, setAssets] = useState<LocalAsset[]>(() => loadLocalAssets());
   const [renaming, setRenaming] = useState<Record<string, string>>({});
   const fileRef = useRef<HTMLInputElement>(null);
@@ -50,8 +50,16 @@ export default function AssetLibrary({ onNotice }: { onNotice?: (msg: string) =>
     }
   };
 
+  const stillMissing = missing.filter(name => !assets.some(a => assetKey(a.name) === assetKey(name)));
+
   return (
     <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto' }}>
+      {stillMissing.length > 0 && (
+        <p style={{ margin: 0, padding: '10px 12px', borderRadius: 8, background: 'rgba(232,112,58,.16)', border: '1px solid #e8703a', fontSize: 13, lineHeight: 1.6 }}>
+          剧本还缺素材：<strong>{stillMissing.join('、')}</strong>。点下面「导入图片素材」选图，导入后把名字改成
+          {stillMissing.map(name => `「${name}」`).join('、')}，再回去导出。
+        </p>
+      )}
       <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, opacity: 0.85 }}>
         导入的图片只存这台设备的浏览器里，不上传。剧本里用 <code>asset:素材名</code> 引用，
         比如美图秀秀打开检修单：<code>{'{"op":"os.open","appId":"meitu-xiuxiu","payload":{"photoUrl":"asset:检修单"}}'}</code>

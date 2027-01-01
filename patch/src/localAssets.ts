@@ -28,9 +28,9 @@ function saveLocalAssets(list: LocalAsset[]) {
   localStorage.setItem(KEY, JSON.stringify(list));
 }
 
-/** 素材名归一：去掉扩展名与空白，引用时 asset:检修单 / asset:检修单.jpg 都能对上 */
+/** 素材名归一：去掉扩展名、所有空白（含全角）并转小写，asset:检修单 / 检修单.jpg / 带空格都能对上 */
 export function assetKey(name: string): string {
-  return name.trim().replace(/\.[a-z0-9]+$/i, '').trim();
+  return name.trim().replace(/\.[a-z0-9]+$/i, '').replace(/[\s\u3000]+/g, '').toLowerCase();
 }
 
 export async function importLocalAssetFiles(files: FileList | File[]): Promise<{ added: string[]; failed: string[] }> {
@@ -71,4 +71,29 @@ export function resolveLocalAssetRef(ref: string): string | undefined {
   if (!wanted) return undefined;
   const hit = loadLocalAssets().find(a => assetKey(a.name) === wanted);
   return hit?.dataUrl;
+}
+
+const ASSET_REF_RE = /asset:([^\s"',}\]]+)/g;
+
+/** 剧本里引用了、但本地素材库里没有的素材名（去重，按出现顺序） */
+export function missingLocalAssetRefs(script: string): string[] {
+  const have = new Set(loadLocalAssets().map(a => assetKey(a.name)));
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const m of script.matchAll(ASSET_REF_RE)) {
+    const key = assetKey(m[1]);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    if (!have.has(key)) missing.push(m[1]);
+  }
+  return missing;
+}
+
+/**
+ * 导出专用：把剧本里的 asset:素材名 换成本地素材的 data URL（只换导出副本，不动原剧本）。
+ * 上游导出预检不认识 asset: 引用，会当外部媒体拦下报「先保存到素材库」，
+ * 内联成 data: 后预检和逐帧播放都能直接用。没导入的引用原样保留（调用方先用 missingLocalAssetRefs 拦）。
+ */
+export function inlineLocalAssetRefs(script: string): string {
+  return script.replace(ASSET_REF_RE, (whole, name: string) => resolveLocalAssetRef(`asset:${name}`) ?? whole);
 }

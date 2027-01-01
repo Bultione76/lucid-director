@@ -5,6 +5,7 @@ import { declaredStepDuration } from '../stages/win7/director/timing';
 import { parseDirectorScript, normalizeToJsonl } from '../stages/win7/director/parser';
 import { SOUND_URLS } from '../stages/win7/director/soundCatalog';
 import AssetLibrary from '../AssetLibrary';
+import { missingLocalAssetRefs, inlineLocalAssetRefs } from '../localAssets';
 import './desktop.css';
 
 /**
@@ -95,6 +96,7 @@ export default function DesktopDirector() {
   const [rightTab, setRightTab] = useState<'params' | 'audio' | 'assets'>('params');
   const [progress, setProgress] = useState<StageProgress | null>(null);
   const [notice, setNotice] = useState('');
+  const [missingAssets, setMissingAssets] = useState<string[]>([]);
   const [writerOpen, setWriterOpen] = useState(false);
   const [draft, setDraft] = useState(() => localStorage.getItem(DRAFT_KEY) ?? '');
   const [pxPerSec, setPxPerSec] = useState(28);
@@ -257,6 +259,13 @@ export default function DesktopDirector() {
     if (exporting !== null && exporting >= 0) { exportAbort.current?.abort(); return; }
     if (exporting !== null) return;
     if (!script.trim()) { setNotice('还没有剧本：先点「写剧本」粘贴，或「导入」剧本文件，再导出 MP4'); return; }
+    const missingRefs = missingLocalAssetRefs(script);
+    if (missingRefs.length) {
+      setMissingAssets(missingRefs);
+      setNotice(`导出不了：剧本引用了还没导入的素材「${missingRefs.join('」「')}」。点这条提示去「素材」导入，名字改成和引用一样再导出`);
+      return;
+    }
+    setMissingAssets([]);
     const missing = mp4Missing();
     if (missing.length) {
       setNotice(`这个浏览器导不了 MP4，缺：${missing.join('、')}。请用最新版 Chrome 或 Edge 打开本页；若已是 Chrome，在地址栏打开 chrome://flags/#canvas-draw-element 设为 Enabled 后重启浏览器再试`);
@@ -272,7 +281,7 @@ export default function DesktopDirector() {
       setExporting(0);
       setNotice('开始逐帧导出，别关这个页面…');
       const result = await renderBrowserMp4(
-        { preset: '16:9', resolution, stageScale: 'large', quality: 'high', stageBinding: stageBinding('win7'), script, baseUrl: null, title: '入戏导演台' },
+        { preset: '16:9', resolution, stageScale: 'large', quality: 'high', stageBinding: stageBinding('win7'), script: inlineLocalAssetRefs(script), baseUrl: null, title: '入戏导演台' },
         [], handle, controller.signal, frames => setExporting(frames),
       );
       setNotice(`MP4 已保存 · ${result.seconds.toFixed(1)} 秒`);
@@ -350,7 +359,8 @@ export default function DesktopDirector() {
   return (
     <div className="dd-root">
       {notice && (
-        <button className="dd-toast" role="status" onClick={() => setNotice('')} title="点一下关闭">{notice}</button>
+        <button className="dd-toast" role="status" title={missingAssets.length ? '点一下去「素材」导入' : '点一下关闭'}
+          onClick={() => { if (missingAssets.length) setRightTab('assets'); else setNotice(''); }}>{notice}</button>
       )}
       <header className="dd-top">
         <strong className="dd-logo">入戏导演台</strong>
@@ -486,7 +496,7 @@ export default function DesktopDirector() {
             )
           )}
 
-          {rightTab === 'assets' && <AssetLibrary onNotice={setNotice} />}
+          {rightTab === 'assets' && <AssetLibrary onNotice={setNotice} missing={missingAssets} />}
 
           {rightTab === 'audio' && (
             <div className="dd-audiolib">
