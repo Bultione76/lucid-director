@@ -63,7 +63,8 @@
   right: 0;
   display: flex;
   justify-content: center;
-  padding: 0 var(--portrait-caption, 40px);
+  /* 右侧多留 130px，字幕中心左移，避开抖音右侧 UI 遮挡区 */
+  padding: 0 calc(var(--portrait-caption, 40px) + 130px) 0 var(--portrait-caption, 40px);
 }
 .director-subtitle-wrap.pos-bottom {
   bottom: var(--portrait-subtitle-bottom, 58px);
@@ -78,7 +79,7 @@
 
 .director-subtitle-box {
   /* 手机可读：舞台坐标系 40px（1280x720 舞台），随镜头推拉缩放 */
-  max-width: 1180px;
+  max-width: 1020px;
   padding: .56em 1.15em;
   border-radius: .38em;
   background: rgba(9, 9, 11, 0.82);
