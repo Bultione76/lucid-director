@@ -64,12 +64,20 @@
   display: flex;
   justify-content: center;
   padding: 0 var(--portrait-caption, 40px);
+  box-sizing: border-box;
 }
 .director-subtitle-wrap.pos-bottom {
-  bottom: var(--portrait-subtitle-bottom, 58px);
+  /* 无黑框：全宽从底部往上的渐变黑，字坐在渐变里 */
+  bottom: 0;
+  padding-top: 110px;
+  padding-bottom: 34px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.62) 45%, rgba(0, 0, 0, 0) 100%);
 }
 .director-subtitle-wrap.pos-top {
-  top: var(--portrait-subtitle-top, 28px);
+  top: 0;
+  padding-top: 30px;
+  padding-bottom: 90px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.62) 45%, rgba(0, 0, 0, 0) 100%);
 }
 .director-subtitle-wrap.pos-center {
   top: 50%;
@@ -78,36 +86,34 @@
 
 .director-subtitle-box {
   /* 手机可读：舞台坐标系 40px（1280x720 舞台），随镜头推拉缩放 */
-  max-width: 1180px;
-  padding: .56em 1.15em;
-  border-radius: .38em;
-  background: rgba(9, 9, 11, 0.82);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  color: #FAFAFA;
+  max-width: 1120px;
+  padding: 0;
+  background: transparent;
+  color: #FAFAF7;
+  font-family: 'Noto Serif SC', 'Source Serif 4', 'Songti SC', 'STSong', Georgia, serif;
   font-size: 40px;
-  line-height: 1.5;
-  letter-spacing: 0.3px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  font-weight: 500;
+  line-height: 1.55;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.9), 0 1px 3px rgba(0, 0, 0, 0.9);
   display: inline-flex;
-  align-items: center;
-  gap: .5em;
+  align-items: baseline;
+  justify-content: center;
+  gap: .55em;
   overflow-wrap: anywhere;
-  animation: directorSubIn 220ms ease-out;
+  animation: directorSubIn 260ms ease-out;
 }
 
 .director-subtitle-speaker {
   flex: none;
   max-width: 32%;
-  padding: .08em .58em;
-  border-radius: .33em;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #E4E4E7;
-  font-size: .78em;
+  color: #E8B48C;
+  font-family: 'Inter', 'Noto Sans SC', -apple-system, 'PingFang SC', sans-serif;
+  font-size: .52em;
   font-weight: 600;
+  letter-spacing: 0.22em;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
 }
 
 @keyframes directorSubIn {
