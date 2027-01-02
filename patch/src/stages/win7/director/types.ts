@@ -274,6 +274,10 @@ export type DirectorStep =
       op: 'qq.logout';
     }
   | {
+      op: 'qq.kicked';
+      text?: string; // 覆盖默认提示文案；省略用「您的QQ号码在另一地点登录，您已被迫下线。」
+    }
+  | {
       op: 'qq.incoming';
       id?: string;
       from: string; // friendId e.g. 'f-2'
@@ -559,8 +563,9 @@ export type DirectorStep =
   | { op: 'os.layout'; instanceId: string; x: number; y: number; width: number; height: number; focus?: boolean }
   | { op: 'video.play'; id: string; src: string; x?: number; y?: number; width?: number; height?: number; muted?: boolean; volume?: number; loop?: boolean; wait?: boolean }
   | { op: 'video.stop'; id?: string }
-  | { op: 'claude.notify'; title?: string; message: string; holdMs?: number }
+  | { op: 'claude.notify'; title?: string; message: string; holdMs?: number; durationMs?: number; sticky?: boolean }
   | { op: 'claude.open' }
+  | { op: 'claude.minimize' }
   | { op: 'claude.close' }
   | { op: 'claude.user'; text: string; cps?: number; hesitateMs?: number }
   | { op: 'claude.reply'; text: string; cps?: number }
@@ -675,6 +680,7 @@ export interface DirectorBridge {
   qqLogin: (account?: string) => void;
   setQQLoginConfig: (cfg: DirectorQQLoginConfig) => void;
   qqLogout: () => void;
+  qqKicked: (text?: string) => void;
   qqIncomingMessage: (friendId: string, text: string, nudge?: boolean, imageUrl?: string, id?: string) => void;
   recallQQMessage: (friendId: string, messageId: string, text?: string) => void;
   setQQTyping: (friendId: string, active: boolean) => void;
@@ -693,8 +699,9 @@ export interface DirectorBridge {
   unmountFsDrive: (id: string, notify?: boolean) => void;
   addFsNode: (parentPath: string, node: DirectorFsNodeConfig) => void;
   resetFs: () => void;
-  claudeNotify: (title: string, message: string) => void;
+  claudeNotify: (title: string, message: string, options?: { durationMs?: number; sticky?: boolean }) => void;
   claudeOpen: () => void;
+  claudeMinimize: () => void;
   claudeClose: () => void;
   claudeSetDraft: (text: string) => void;
   claudeSendUser: (text: string) => void;

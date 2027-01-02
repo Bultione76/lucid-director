@@ -27,8 +27,11 @@ export function declaredStepDuration(step: Record<string, unknown>): { ms: numbe
   if (op === 'audio.play') return { ms: 0, timing: step.wait ? 'unavailable' : 'estimated' };
   if (op === 'audio.volume') return { ms: Number(step.duration ?? 0), timing: 'exact' };
   if (op === 'audio.silence') return { ms: 0, timing: 'exact' };
+  // durationMs/sticky 只控制通知卡寿命，不阻塞剧本；阻塞时长仍只看 holdMs。
   if (op === 'claude.notify') return { ms: Number(step.holdMs ?? 0), timing: 'exact' };
   if (op === 'claude.open' || op === 'claude.close') return { ms: 600, timing: 'estimated' };
+  if (op === 'claude.minimize') return { ms: 350, timing: 'estimated' };
+  if (op === 'qq.kicked') return { ms: 350, timing: 'estimated' };
   if (op === 'claude.status') return { ms: Number(step.holdMs ?? 0), timing: 'exact' };
   if (op === 'claude.user' || op === 'claude.reply') {
     const count = Array.from(String(step.text ?? '')).length;

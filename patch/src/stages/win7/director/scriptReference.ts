@@ -154,11 +154,16 @@ export const SCRIPT_OPERATIONS = {
   'os.balloon': { summary: '显示任务栏通知气泡。', parameters: {
     title: '必填。通知标题。', message: '必填。通知正文。', icon: 'info、qq、warning。',
   } },
-  'claude.notify': { summary: '右下角滑出现代通知卡（Claude）。', parameters: {
-    title: '通知标题，默认 Claude。', message: '必填。通知正文。', holdMs: '停留毫秒，填了则等这么久再走下一步；不填立即走，通知自动消失。',
-  } },
-  'claude.open': { summary: '打开 Claude 对话窗（现代毛玻璃窗，真窗口可被盖住）。', parameters: {} },
-  'claude.close': { summary: '关闭 Claude 对话窗。', parameters: {} },
+  'claude.notify': { summary: '右下角滑出现代通知卡（Claude），可点击打开 Claude 窗。', parameters: {
+    title: '通知标题，默认 Claude。', message: '必填。通知正文。',
+    holdMs: '阻塞毫秒，填了则等这么久再走下一步；不填立即走。只控制剧本等待，不延长通知卡寿命。',
+    durationMs: '通知卡停留毫秒，默认 8000 后自动消失；填 0 表示常驻不自动消失。不阻塞剧本。',
+    sticky: 'true 表示通知卡常驻，不自动消失，直到被点击打开 Claude 窗或被新通知替换（优先于 durationMs）。不阻塞剧本。',
+  }, notes: '通知卡锚点 claude.notify，可用 cursor.click 点击打开 Claude 窗（等同 claude.open）；需要长时间停留等点击时用 sticky:true 或较大的 durationMs。' },
+  'claude.open': { summary: '打开 Claude 对话窗（现代毛玻璃窗，真窗口可被盖住）；最小化后也用它恢复，保留原对话。', parameters: {} },
+  'claude.minimize': { summary: '最小化 Claude 对话窗：只隐藏窗口，不清对话/草稿/状态条，之后 claude.open 原样恢复。', parameters: {},
+    notes: '也可表演点击标题栏最小化按钮（锚点 claude.window.minimize）。与 claude.close 不同，close 会清草稿与状态条。' },
+  'claude.close': { summary: '关闭 Claude 对话窗，并清草稿与状态条（对话记录保留）。只想暂时藏起窗口用 claude.minimize。', parameters: {} },
   'claude.user': { summary: '墨海在 Claude 输入框打字并发送（右侧气泡）。', parameters: {
     text: '必填。要发送的话。', cps: '打字速度字/秒，默认 7。', hesitateMs: '发送前犹豫停顿毫秒。',
   } },
@@ -214,6 +219,9 @@ export const SCRIPT_OPERATIONS = {
     savedAccounts: '已保存账号对象数组，见 savedAccounts[] 参数。[] 清空下拉列表。',
   } },
   'qq.logout': { summary: '退出当前模拟 QQ 会话。', parameters: {} },
+  'qq.kicked': { summary: 'QQ 异地登录被迫下线：弹 QQ 风格系统提示「您的QQ号码在另一地点登录，您已被迫下线。」并配 QQ 系统音，同时强制下线（关闭 QQ 主面板与聊天窗）。', parameters: {
+    text: '可选。覆盖默认提示文案；省略用默认文案。',
+  }, notes: '提示锚点 qq.kicked，常驻不自动消失，点「确定」（qq.kicked.confirm）或右上角关闭（qq.kicked.close）才关；也可直接 qq.login 重新登录（会自动关提示）。停留时长用后续 wait 控制。' },
   'qq.incoming': { summary: '模拟好友收信，选配打字、图片和抖动。', parameters: {
     id: '可选消息 ID。1–100 位字母、数字、下划线、冒号或连字符，供 qq.recall 使用。',
     from: '必填。发信好友 ID。', text: '必填。实际显示的消息正文。',

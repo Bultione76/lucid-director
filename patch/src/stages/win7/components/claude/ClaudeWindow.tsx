@@ -26,6 +26,8 @@ export interface ClaudeMessage {
 
 export interface ClaudeState {
   open: boolean;
+  /** 最小化：窗口隐藏但对话/草稿/状态条全保留，claude.open 恢复。 */
+  minimized: boolean;
   zIndex: number;
   messages: ClaudeMessage[];
   status: string | null;
@@ -35,6 +37,7 @@ export interface ClaudeState {
 
 export const INITIAL_CLAUDE_STATE: ClaudeState = {
   open: false,
+  minimized: false,
   zIndex: 0,
   messages: [],
   status: null,
@@ -63,7 +66,7 @@ export function ClaudeSpark({ className }: { className?: string }) {
   );
 }
 
-export function ClaudeWindow({ state, onFocus }: { state: ClaudeState; onFocus: () => void }) {
+export function ClaudeWindow({ state, onFocus, onMinimize }: { state: ClaudeState; onFocus: () => void; onMinimize?: () => void }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const lastText = state.messages[state.messages.length - 1]?.text ?? '';
   useEffect(() => {
@@ -71,7 +74,7 @@ export function ClaudeWindow({ state, onFocus }: { state: ClaudeState; onFocus: 
     if (el) el.scrollTop = el.scrollHeight;
   }, [state.messages.length, lastText, state.status]);
 
-  if (!state.open) return null;
+  if (!state.open || state.minimized) return null;
   return (
     <div
       className="claude-win"
@@ -82,6 +85,19 @@ export function ClaudeWindow({ state, onFocus }: { state: ClaudeState; onFocus: 
       <div className="claude-head">
         <ClaudeSpark className="claude-logo" />
         <b>Claude</b>
+        <button
+          type="button"
+          className="claude-minimize"
+          data-director-id="claude.window.minimize"
+          aria-label="最小化"
+          title="最小化"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMinimize?.();
+          }}
+        >
+          −
+        </button>
       </div>
       <div className="claude-body" ref={bodyRef}>
         {state.messages.map((m) =>
@@ -117,10 +133,17 @@ export function ClaudeWindow({ state, onFocus }: { state: ClaudeState; onFocus: 
   );
 }
 
-export function ClaudeNotify({ notify }: { notify: ClaudeState['notify'] }) {
+export function ClaudeNotify({ notify, onOpen }: { notify: ClaudeState['notify']; onOpen?: () => void }) {
   if (!notify) return null;
   return (
-    <div key={notify.id} className="claude-notify" data-director-id="claude.notify">
+    <div
+      key={notify.id}
+      className="claude-notify"
+      data-director-id="claude.notify"
+      role="button"
+      title="打开 Claude"
+      onClick={() => onOpen?.()}
+    >
       <ClaudeSpark className="claude-logo" />
       <div>
         <b>{notify.title}</b>

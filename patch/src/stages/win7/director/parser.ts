@@ -92,6 +92,15 @@ function stepError(input: unknown): string | null {
   if (op === 'qq.incoming' && step.id !== undefined && (typeof step.id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(step.id))) return 'qq.incoming 的 id 无效';
   if (op === 'qq.recall' && (step.text !== undefined && typeof step.text !== 'string' || !step.friendId || !step.messageId)) return 'qq.recall 的目标或提示文字无效';
   if (op === 'qq.scrollLock' && step.scrollToBottom !== undefined && typeof step.scrollToBottom !== 'boolean') return 'qq.scrollLock 的 scrollToBottom 需要 true 或 false';
+  if (op === 'qq.kicked' && step.text !== undefined && (typeof step.text !== 'string' || !step.text.trim())) return 'qq.kicked 的 text 需要非空文本';
+  if (op === 'claude.notify') {
+    if (step.title !== undefined && typeof step.title !== 'string') return 'claude.notify 的 title 需要文本';
+    for (const field of ['holdMs', 'durationMs']) {
+      const value = step[field];
+      if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) return `claude.notify 的 ${field} 需要非负数字`;
+    }
+    if (step.sticky !== undefined && typeof step.sticky !== 'boolean') return 'claude.notify 的 sticky 需要 true 或 false';
+  }
   if (op === 'scroll') {
     const hasTo = step.to !== undefined;
     const hasBy = step.by !== undefined;

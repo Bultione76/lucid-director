@@ -286,9 +286,16 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
   const [balloon, setBalloon] = useState<BalloonNotification | null>(null);
   const [claudeState, setClaudeState] = useState<ClaudeState>(INITIAL_CLAUDE_STATE);
   const [countdown, setCountdownState] = useState<CountdownState | null>(null);
+  const [qqKicked, setQqKicked] = useState<{ id: string; text: string } | null>(null);
   const claudeMsgSeqRef = useRef(0);
   const focusClaude = useCallback(() => {
-    setClaudeState((prev) => (prev.open ? { ...prev, zIndex: nextZ() } : prev));
+    setClaudeState((prev) => (prev.open && !prev.minimized ? { ...prev, zIndex: nextZ() } : prev));
+  }, []);
+  const minimizeClaude = useCallback(() => {
+    setClaudeState((prev) => (prev.open ? { ...prev, minimized: true } : prev));
+  }, []);
+  const openClaudeFromNotify = useCallback(() => {
+    setClaudeState((prev) => ({ ...prev, open: true, minimized: false, notify: null, zIndex: nextZ() }));
   }, []);
 
   // QQ 2010 State
@@ -1227,6 +1234,7 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
   const handleQQLoginSuccess = (qqNumber: string, status: QQStatus) => {
     setQqProfile((p) => ({ ...p, qqNumber, status }));
     setQqLoggedIn(true);
+    setQqKicked(null);
     setWindows((prev) => prev.filter((w) => w.appId !== 'qq-login'));
 
     const vw = window.innerWidth;
@@ -1823,6 +1831,7 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
       setBsodConfig(null);
       setClaudeState(INITIAL_CLAUDE_STATE);
       setCountdownState(null);
+      setQqKicked(null);
     },
     openApp: (aid, payload) => openApp(aid, payload),
     focusApp: (aid, targetId) => {
@@ -2032,6 +2041,17 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
     qqLogout: () => {
       handleQQLogout();
       ambientSentRef.current = true;
+    },
+    qqKicked: (text) => {
+      // 异地登录被迫下线：先强制下线（关主面板/聊天窗），再弹常驻系统提示。
+      // 无现成 QQ 下线音效 id，用最接近的 QQ 系统音（qq-sys）。
+      handleQQLogout();
+      ambientSentRef.current = true;
+      setQqKicked({
+        id: `qqk-${Date.now()}`,
+        text: text?.trim() ? text : '您的QQ号码在另一地点登录，您已被迫下线。',
+      });
+      soundEngine.playQQSystem();
     },
     recallQQMessage: (friendId, messageId, text) => {
       const message = (messagesMap[friendId] ?? []).find(item => item.id === messageId);
@@ -2310,21 +2330,26 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
     resetFs: () => {
       setVfsState(createInitialVfs());
     },
-    claudeNotify: (title, message) => {
+    claudeNotify: (title, message, options) => {
       const id = `cn-${Date.now()}`;
       setClaudeState((prev) => ({ ...prev, notify: { id, title, message } }));
+      // sticky 或 durationMs=0：常驻不自动消失（点击打开/新通知替换才走）。
+      if (options?.sticky || options?.durationMs === 0) return;
       window.setTimeout(() => {
         setClaudeState((prev) => (prev.notify?.id === id ? { ...prev, notify: null } : prev));
-      }, 8000);
+      }, options?.durationMs ?? 8000);
     },
     claudeOpen: () => {
-      setClaudeState((prev) => ({ ...prev, open: true, notify: null, zIndex: nextZ() }));
+      setClaudeState((prev) => ({ ...prev, open: true, minimized: false, notify: null, zIndex: nextZ() }));
+    },
+    claudeMinimize: () => {
+      minimizeClaude();
     },
     claudeClose: () => {
-      setClaudeState((prev) => ({ ...prev, open: false, status: null, draft: '' }));
+      setClaudeState((prev) => ({ ...prev, open: false, minimized: false, status: null, draft: '' }));
     },
     claudeSetDraft: (text) => {
-      setClaudeState((prev) => ({ ...prev, open: true, draft: text }));
+      setClaudeState((prev) => ({ ...prev, open: true, minimized: false, draft: text }));
     },
     claudeSendUser: (text) => {
       claudeMsgSeqRef.current += 1;
@@ -2332,6 +2357,7 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
       setClaudeState((prev) => ({
         ...prev,
         open: true,
+        minimized: false,
         draft: '',
         zIndex: nextZ(),
         messages: [...prev.messages, { id, role: 'user' as const, text }],
@@ -2344,6 +2370,7 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
           return {
             ...prev,
             open: true,
+            minimized: false,
             messages: [...prev.messages.slice(0, -1), { ...last, text, streaming: !done }],
           };
         }
@@ -2351,13 +2378,14 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
         return {
           ...prev,
           open: true,
+          minimized: false,
           zIndex: nextZ(),
           messages: [...prev.messages, { id: `cm-${claudeMsgSeqRef.current}`, role: 'claude' as const, text, streaming: !done }],
         };
       });
     },
     claudeSetStatus: (text) => {
-      setClaudeState((prev) => ({ ...prev, open: text ? true : prev.open, status: text }));
+      setClaudeState((prev) => ({ ...prev, open: text ? true : prev.open, minimized: text ? false : prev.minimized, status: text }));
     },
     setCountdown: (cfg) => {
       setCountdownState((prev) => {
@@ -2409,6 +2437,7 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
       qqLogin: (...a) => directorBridgeRef.current?.qqLogin(...a),
       setQQLoginConfig: (...a) => directorBridgeRef.current?.setQQLoginConfig(...a),
       qqLogout: () => directorBridgeRef.current?.qqLogout(),
+      qqKicked: (...a) => directorBridgeRef.current?.qqKicked(...a),
       qqIncomingMessage: (...a) => directorBridgeRef.current?.qqIncomingMessage(...a),
       recallQQMessage: (...a) => directorBridgeRef.current!.recallQQMessage(...a),
       setQQTyping: (...a) => directorBridgeRef.current?.setQQTyping(...a),
@@ -2429,6 +2458,7 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
       resetFs: () => directorBridgeRef.current?.resetFs(),
       claudeNotify: (...a) => directorBridgeRef.current?.claudeNotify(...a),
       claudeOpen: () => directorBridgeRef.current?.claudeOpen(),
+      claudeMinimize: () => directorBridgeRef.current?.claudeMinimize(),
       claudeClose: () => directorBridgeRef.current?.claudeClose(),
       claudeSetDraft: (...a) => directorBridgeRef.current?.claudeSetDraft(...a),
       claudeSendUser: (...a) => directorBridgeRef.current?.claudeSendUser(...a),
@@ -3142,9 +3172,9 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
       )}
 
       {/* Claude 对话窗（真窗口，zIndex 与 Win7 窗口同一计数）+ 倒计时 + 现代通知 */}
-      <ClaudeWindow state={claudeState} onFocus={focusClaude} />
+      <ClaudeWindow state={claudeState} onFocus={focusClaude} onMinimize={minimizeClaude} />
       <CountdownWidget countdown={countdown} />
-      <ClaudeNotify notify={claudeState.notify} />
+      <ClaudeNotify notify={claudeState.notify} onOpen={openClaudeFromNotify} />
 
       {/* Windows 7 Aero Glass Superbar */}
       <Taskbar
@@ -3229,6 +3259,90 @@ export default function Win7Stage({ mode: stageUse }: StageProps) {
           dialog={systemDialog}
           onDismiss={() => setSystemDialog(null)}
         />
+      )}
+
+      {/* QQ 异地登录被迫下线系统提示（qq.kicked，常驻直到点确定/关闭） */}
+      {qqKicked && (
+        <div
+          key={qqKicked.id}
+          data-director-id="qq.kicked"
+          role="alertdialog"
+          aria-label="QQ系统提示"
+          style={{
+            position: 'absolute',
+            left: '50%',
+            top: '42%',
+            transform: 'translate(-50%, -50%)',
+            width: 360,
+            zIndex: 9500,
+            borderRadius: 6,
+            overflow: 'hidden',
+            background: '#fff',
+            border: '1px solid #2b7fb8',
+            boxShadow: '0 12px 36px rgba(0, 30, 60, 0.45)',
+            fontFamily: 'Tahoma, "Microsoft YaHei", SimSun, sans-serif',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '6px 8px 6px 10px',
+              background: 'linear-gradient(180deg, #57c3f0 0%, #1ea9e0 55%, #1288c4 100%)',
+              color: '#fff',
+              fontSize: 13,
+              fontWeight: 700,
+              textShadow: '0 1px 2px rgba(0, 60, 100, 0.55)',
+            }}
+          >
+            <span style={{ flex: 1 }}>QQ系统提示</span>
+            <button
+              type="button"
+              data-director-id="qq.kicked.close"
+              aria-label="关闭"
+              title="关闭"
+              onClick={() => setQqKicked(null)}
+              style={{
+                width: 24,
+                height: 20,
+                border: '1px solid rgba(255,255,255,0.65)',
+                borderRadius: 3,
+                background: 'linear-gradient(180deg, #f2a49b 0%, #e06a5a 55%, #c94a3a 100%)',
+                color: '#fff',
+                fontSize: 12,
+                lineHeight: 1,
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', padding: '20px 18px 8px' }}>
+            <div style={{ flex: 'none' }}>{renderAppIcon('qq', 40, false)}</div>
+            <div style={{ fontSize: 13, lineHeight: 1.7, color: '#1c1c1c' }}>{qqKicked.text}</div>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '12px 18px 16px' }}>
+            <button
+              type="button"
+              data-director-id="qq.kicked.confirm"
+              onClick={() => setQqKicked(null)}
+              style={{
+                minWidth: 88,
+                height: 26,
+                border: '1px solid #7fb6d9',
+                borderRadius: 3,
+                background: 'linear-gradient(180deg, #fdfefe 0%, #dceef9 55%, #bcdcf2 100%)',
+                color: '#123c57',
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              确定
+            </button>
+          </div>
+        </div>
       )}
           </div>
         )}

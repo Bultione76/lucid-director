@@ -6,7 +6,9 @@ import { parseDirectorScript, normalizeToJsonl } from '../stages/win7/director/p
 import { SOUND_URLS } from '../stages/win7/director/soundCatalog';
 import AssetLibrary from '../AssetLibrary';
 import { useSegments, SegmentList, LineWriter } from '../segments';
-import { missingLocalAssetRefs, inlineLocalAssetRefs } from '../localAssets';
+import {
+  missingLocalAssetRefs, prepareLocalAssetRefsForExport, ensureLocalAssets, hasAudioVideoAssetRefs,
+} from '../localAssets';
 import './desktop.css';
 
 /**
@@ -284,6 +286,13 @@ export default function DesktopDirector() {
     if (exporting !== null) return;
     if (!seg.wholeScript.trim()) { setNotice('还没有剧本：先点「写剧本」粘贴，或「导入」剧本文件，再导出 MP4'); return; }
     if (seg.disconnectedCount) setNotice(`注意：${seg.disconnectedCount} 段已断开，导出按段落现状拼接，开头状态可能对不上`);
+    // 素材在 IndexedDB 里，先确保预载完成，缺素材判断才准确（预载早已完成时这里只是微任务，不影响保存对话框手势）
+    try {
+      await ensureLocalAssets();
+    } catch (e) {
+      setNotice(`导出不了：本地素材库读取失败（${e instanceof Error ? e.message : String(e)}）。刷新页面再试，素材还在浏览器里`);
+      return;
+    }
     const missingRefs = missingLocalAssetRefs(seg.wholeScript);
     if (missingRefs.length) {
       setMissingAssets(missingRefs);
@@ -305,15 +314,22 @@ export default function DesktopDirector() {
       exportAbort.current = controller;
       setExporting(0);
       setNotice('开始逐帧导出，别关这个页面…');
+      // 本地素材引用换成导出舞台能读的地址：图片 dataURL 内联，音频/视频用 blob: 地址不做 base64（见 localAssets）
+      const exportScript = await prepareLocalAssetRefsForExport(seg.wholeScript);
       const result = await renderBrowserMp4(
-        { preset: '16:9', resolution, stageScale: 'large', quality: 'high', stageBinding: stageBinding('win7'), script: inlineLocalAssetRefs(seg.wholeScript), baseUrl: null, title: '入戏导演台' },
+        { preset: '16:9', resolution, stageScale: 'large', quality: 'high', stageBinding: stageBinding('win7'), script: exportScript, baseUrl: null, title: '入戏导演台' },
         [], handle, controller.signal, frames => setExporting(frames),
       );
       setNotice(`MP4 已保存 · ${result.seconds.toFixed(1)} 秒`);
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') setNotice('已取消导出');
       else if (e instanceof DOMException && e.name === 'SecurityError') setNotice('浏览器拦了保存对话框，再点一次「导出 MP4」试试');
-      else setNotice(`导出失败：${e instanceof Error ? e.message : String(e)}`);
+      else {
+        const avHint = hasAudioVideoAssetRefs(seg.wholeScript)
+          ? '。剧本含本地音频/视频素材，导出走 blob: 地址；若报错是素材地址被预检拦截，说明上游导出通道不认 blob:，需要改上游预检放行同源 blob:，不是素材丢了'
+          : '';
+        setNotice(`导出失败：${e instanceof Error ? e.message : String(e)}${avHint}`);
+      }
     } finally {
       setExporting(null);
       exportAbort.current = null;

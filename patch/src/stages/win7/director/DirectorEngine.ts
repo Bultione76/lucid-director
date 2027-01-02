@@ -729,7 +729,7 @@ export class DirectorEngine {
 
   private async executeStep(step: DirectorStep, myRun: number): Promise<void> {
     await this.checkPauseAndAbort(myRun);
-    if (this.editTarget && /^(scene$|os\.(?:open|focus|close|dialog|boot|shutdown|layout)|qq\.(?:login|logout|resetData)|cursor\.(?:click|dblclick|drag))/.test(step.op)) {
+    if (this.editTarget && /^(scene$|os\.(?:open|focus|close|dialog|boot|shutdown|layout)|qq\.(?:login|logout|kicked|resetData)|cursor\.(?:click|dblclick|drag))/.test(step.op)) {
       this.editTarget = null;
     }
 
@@ -987,6 +987,12 @@ export class DirectorEngine {
       case 'qq.logout': {
         this.bridge.qqLogout();
         await this.sleep(150, myRun);
+        return;
+      }
+
+      case 'qq.kicked': {
+        this.bridge.qqKicked(step.text);
+        await this.sleep(350, myRun);
         return;
       }
 
@@ -2396,13 +2402,18 @@ export class DirectorEngine {
       }
 
       case 'claude.notify': {
-        this.bridge.claudeNotify(step.title || 'Claude', step.message);
+        this.bridge.claudeNotify(step.title || 'Claude', step.message, { durationMs: step.durationMs, sticky: step.sticky });
         if (step.holdMs) await this.sleep(step.holdMs, myRun);
         return;
       }
       case 'claude.open': {
         this.bridge.claudeOpen();
         await this.sleep(600, myRun);
+        return;
+      }
+      case 'claude.minimize': {
+        this.bridge.claudeMinimize();
+        await this.sleep(350, myRun);
         return;
       }
       case 'claude.close': {
